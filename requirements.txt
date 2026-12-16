@@ -1,0 +1,15 @@
+# Simulator and data
+numpy==2.5.5
+pandas==3.1.2
+pyarrow==26.0.1
+duckdb==2.0.1
+scipy==1.18.1
+pydantic==2.14.4
+
+# Charts for the README and demo
+matplotlib==3.11.2
+
+# Tests and code quality
+pytest==9.2.0
+pytest-cov==7.1.0
+ruff==0.17.7

@@ -1,0 +1,17 @@
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.coverage.run]
+source = ["simulator", "robot_code"]
+branch = true
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+# Stray tool folders that are not project code.
+extend-exclude = [".setup-downloads", "C:*"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "C90", "PL"]
+ignore = ["PLR0913", "PLR2004"]

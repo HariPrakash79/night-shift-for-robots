@@ -1,0 +1,11 @@
+/data/
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+
+# Local setup downloads and a stray folder created by a Windows-style path
+.setup-downloads/
+C:\\Users\\HARI PRAKASH/
