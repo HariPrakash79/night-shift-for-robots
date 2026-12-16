@@ -1,0 +1,52 @@
+"""Turn simulation results into Parquet telemetry, one row per robot per second."""
+
+import hashlib
+from pathlib import Path
+
+import numpy as np
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+from simulator.config import ROBOT_COUNT
+from simulator.engine import Error, SimResult, State
+
+STATE_NAMES = pa.array([state.name.lower() for state in State])
+ERROR_NAMES = pa.array([error.name for error in Error])
+SENSOR_COLUMNS = ("speed", "battery_pct", "motor_current", "motor_temp")
+
+
+def to_table(result: SimResult) -> pa.Table:
+    """Build the telemetry table, ordered by time then robot_id."""
+    ticks = result.columns["x"].shape[0]
+    flat = {name: values.ravel() for name, values in result.columns.items()}
+    task_id = flat["task_id"].astype(np.int32)
+    data: dict[str, pa.Array] = {
+        "time": pa.array(np.repeat(np.arange(ticks, dtype=np.int32), ROBOT_COUNT)),
+        "robot_id": pa.array(np.tile(np.arange(ROBOT_COUNT, dtype=np.int16), ticks)),
+        "x": pa.array(flat["x"].astype(np.int16)),
+        "y": pa.array(flat["y"].astype(np.int16)),
+    }
+    for name in SENSOR_COLUMNS:
+        data[name] = pa.array(flat[name], mask=np.isnan(flat[name]))
+    data["task_id"] = pa.array(task_id, mask=task_id < 0)
+    data["task_state"] = STATE_NAMES.take(pa.array(flat["task_state"].astype(np.int8)))
+    data["error_code"] = ERROR_NAMES.take(pa.array(flat["error_code"].astype(np.int8)))
+    versions = pa.array(result.software_versions)
+    data["software_version"] = versions.take(data["robot_id"])
+    return pa.table(data)
+
+
+def write_parquet(result: SimResult, path: Path) -> None:
+    """Write telemetry, creating parent directories."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pq.write_table(to_table(result), path, compression="zstd")
+
+
+def digest(result: SimResult) -> str:
+    """Fingerprint of a run, independent of file format."""
+    sha = hashlib.sha256()
+    for name in sorted(result.columns):
+        sha.update(name.encode())
+        sha.update(np.ascontiguousarray(result.columns[name]).tobytes())
+    sha.update("|".join(result.software_versions).encode())
+    return sha.hexdigest()
