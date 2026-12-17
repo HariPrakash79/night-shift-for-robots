@@ -40,7 +40,8 @@ def test_run_writes_telemetry_and_log_without_wear(tmp_path: Path, capsys) -> No
 
 def test_run_supports_a_small_explicit_fleet(tmp_path: Path) -> None:
     out = tmp_path / "small.parquet"
-    run.main(["--seed", "1", "--hours", "0.1", "--out", str(out), "--robots", "20"])
+    log = str(tmp_path / "log.jsonl")
+    run.main(["--seed", "1", "--hours", "0.1", "--out", str(out), "--robots", "20", "--log", log])
     table = pq.read_table(out)
     assert table.num_rows == 360 * 20
 
