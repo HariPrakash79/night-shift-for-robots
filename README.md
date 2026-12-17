@@ -81,8 +81,8 @@ the logs.
 | `battery` | 60% of normal capacity |
 | `sensor` | 5× noise on that robot's four sensor channels |
 
-**Summary definitions.** *Minutes lost* is time in `blocked`, `fault`, `to_charge` or
-`charging`. *Battery used* is percentage points discharged, so it can exceed 100 with
+**Summary definitions.** *Minutes lost* is each task's time beyond its shortest route plus
+handling, and, with no task in hand, time blocked, faulted, docking or charging. *Battery used* is percentage points discharged, so it can exceed 100 with
 recharges; it is estimated from the noisy readings (medians at both ends of each stretch
 between charges). *Errors* counts episodes, not seconds.
 

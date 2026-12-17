@@ -72,13 +72,16 @@ def test_summary_maths_on_known_telemetry() -> None:
         {
             "time": range(260),
             "robot_id": 0,
+            "x": 0,
+            "y": 0,
+            "task_id": [None] * 100 + [None] * 60 + [None] * 100,
             "task_state": states,
             "battery_pct": battery,
             "error_code": codes,
         }
     )
     row = summary.summarize(frame).iloc[0]
-    assert (row["tasks_done"], row["minutes_lost"], row["errors"]) == (1, 1.0, 2)
+    assert (row["tasks_done"], row["minutes_lost"], row["errors"]) == (1, 1.0, 2)  # 60 s charging
     assert row["battery_used_pct"] == 15.0
 
 
