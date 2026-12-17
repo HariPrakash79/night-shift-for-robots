@@ -7,6 +7,7 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from simulator.config import ZONE_ROBOTS
 from simulator.engine import Error, SimResult, State
 
 STATE_NAMES = pa.array([state.name.lower() for state in State])
@@ -32,6 +33,7 @@ def to_table(result: SimResult) -> pa.Table:
     data["error_code"] = ERROR_NAMES.take(pa.array(flat["error_code"].astype(np.int8)))
     versions = pa.array(result.software_versions)
     data["software_version"] = versions.take(data["robot_id"])
+    data["zone"] = pa.array(np.tile(np.arange(robot_count, dtype=np.int8) // ZONE_ROBOTS, ticks))
     return pa.table(data)
 
 

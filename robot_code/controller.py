@@ -34,7 +34,7 @@ class GridController:
 
     def __init__(self, warehouse: WarehouseMap, robot_id: int) -> None:
         self._warehouse = warehouse
-        self._bay = warehouse.charger_bays[robot_id]
+        self._bay = warehouse.charger_bays[robot_id % len(warehouse.charger_bays)]
         self._battery = 100.0
         self._charging = False
         self._stuck = 0

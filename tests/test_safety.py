@@ -5,14 +5,19 @@ import numpy as np
 from simulator.config import SimConfig
 from simulator.engine import Error, SimResult, State, simulate
 from simulator.interface import Command, Move, Observation, WarehouseMap
-from simulator.layout import build_warehouse
+from simulator.layout import WIDTH, build_warehouse
 
 
 def assert_no_collisions(result: SimResult) -> None:
     x, y = result.columns["x"], result.columns["y"]
     cells = y * 1000 + x
     assert (np.diff(np.sort(cells, axis=1), axis=1) != 0).all(), "two robots share a cell"
-    shelves = [sy * 1000 + sx for sx, sy in build_warehouse().shelves]
+    zones = (result.columns["x"].shape[1] + 19) // 20
+    shelves = [
+        sy * 1000 + sx + zone * WIDTH
+        for sx, sy in build_warehouse().shelves
+        for zone in range(zones)
+    ]
     assert not np.isin(cells, shelves).any(), "robot inside a shelf"
     assert (np.abs(np.diff(x, axis=0)) + np.abs(np.diff(y, axis=0)) <= 1).all()
     swapped = (cells[1:, :, None] == cells[:-1, None, :]) & (

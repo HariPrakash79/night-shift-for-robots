@@ -7,7 +7,7 @@ from enum import IntEnum
 import numpy as np
 
 from simulator import physics
-from simulator.config import SimConfig, WearKind
+from simulator.config import ZONE_ROBOTS, SimConfig, WearKind
 from simulator.interface import (
     STEPS,
     Cell,
@@ -20,7 +20,7 @@ from simulator.interface import (
     WarehouseMap,
     step,
 )
-from simulator.layout import build_warehouse
+from simulator.layout import WIDTH, build_warehouse
 
 
 class State(IntEnum):
@@ -110,6 +110,14 @@ class Robot:
     error: Error = Error.NONE
 
 
+@dataclass
+class Zone:
+    """One floor area with its own robots' positions and task queue."""
+
+    occupied: set[Cell]
+    queue: deque[Task]
+
+
 @dataclass(frozen=True)
 class SimResult:
     """Sensor readings and ground truth, shaped (ticks, robots); NaN means missing."""
@@ -130,7 +138,7 @@ class Simulation:
     def __init__(self, config: SimConfig, factory: ControllerFactory) -> None:
         self.config = config
         robot_count = config.robot_count
-        self.warehouse: WarehouseMap = build_warehouse(robot_count)
+        self.warehouse: WarehouseMap = build_warehouse()
         shape = (config.ticks, robot_count, len(Sensor))
         scale = np.tile(NOISE_STD, (robot_count, 1))
         for robot_id in range(robot_count):
@@ -138,12 +146,17 @@ class Simulation:
                 scale[robot_id] *= DIRTY_SENSOR_FACTOR
         self.noise = _rng(config.seed, _NOISE).standard_normal(shape) * scale
         self.missing = _rng(config.seed, _MISSING).random(shape) < MISSING_RATE
-        self.arrivals = _rng(config.seed, _ARRIVALS).random(config.ticks) < TASKS_PER_TICK
-        self.locations = _rng(config.seed, _LOCATIONS)
+        per_zone = (config.ticks, config.zones)
+        self.arrivals = _rng(config.seed, _ARRIVALS).random(per_zone) < TASKS_PER_TICK
+        # One draw per tick and zone, so a task's location never depends on earlier arrivals.
+        sizes = (len(self.warehouse.pick_faces), len(self.warehouse.docks))
+        self.locations = _rng(config.seed, _LOCATIONS).integers(sizes, size=(*per_zone, 2))
         charge = _rng(config.seed, _INITIAL).uniform(60.0, 100.0, robot_count)
         self.robots = [self._new_robot(i, float(charge[i]), factory) for i in range(robot_count)]
-        self.occupied = {robot.position for robot in self.robots}
-        self.queue: deque[Task] = deque()
+        self.zones = [
+            Zone({r.position for r in self.robots[first : first + ZONE_ROBOTS]}, deque())
+            for first in range(0, robot_count, ZONE_ROBOTS)
+        ]
         self.released = 0
         self.done = 0
 
@@ -155,32 +168,38 @@ class Simulation:
             hardware.capacity = physics.WEAK_BATTERY_CAPACITY
         return Robot(
             robot_id,
-            self.warehouse.charger_bays[robot_id],
+            self._bay(robot_id),
             hardware,
             factory(self.warehouse, robot_id),
         )
+
+    def _bay(self, robot_id: int) -> Cell:
+        return self.warehouse.charger_bays[robot_id % ZONE_ROBOTS]
+
+    def _zone(self, robot: Robot) -> Zone:
+        return self.zones[robot.robot_id // ZONE_ROBOTS]
 
     def run(self) -> SimResult:
         """Run every tick and collect telemetry."""
         records: dict[str, list[float]] = {name: [] for name in COLUMNS}
         robot_count = self.config.robot_count
         for time in range(self.config.ticks):
-            self._release_task(time)
+            self._release_tasks(time)
             # Rotate who acts first so no robot always wins a contested cell.
             for offset in range(robot_count):
                 self._advance(self.robots[(time + offset) % robot_count], time)
             for robot in self.robots:
-                _record(records, robot)
+                _record(records, robot, WIDTH * (robot.robot_id // ZONE_ROBOTS))
         return self._result(records)
 
-    def _release_task(self, time: int) -> None:
-        if not self.arrivals[time]:
-            return
+    def _release_tasks(self, time: int) -> None:
         picks, docks = self.warehouse.pick_faces, self.warehouse.docks
-        pick = picks[int(self.locations.integers(len(picks)))]
-        dock = docks[int(self.locations.integers(len(docks)))]
-        self.queue.append(Task(self.released, pick, dock))
-        self.released += 1
+        for index, zone in enumerate(self.zones):
+            if not self.arrivals[time, index]:
+                continue
+            pick, dock = self.locations[time, index]
+            zone.queue.append(Task(self.released, picks[pick], docks[dock]))
+            self.released += 1
 
     def _advance(self, robot: Robot, time: int) -> None:
         robot.moved = False
@@ -200,15 +219,14 @@ class Simulation:
             self._act(robot, time)
 
     def _act(self, robot: Robot, time: int) -> None:
-        if robot.task is None and not robot.wants_charge and self.queue:
-            robot.task = self.queue.popleft()
+        queue = self._zone(robot).queue
+        if robot.task is None and not robot.wants_charge and queue:
+            robot.task = queue.popleft()
         command = robot.controller.decide(self._observe(robot, time))
         robot.wants_charge = command.charging
         self._move(robot, command)
         charging = (
-            not robot.moved
-            and command.charging
-            and (robot.position == self.warehouse.charger_bays[robot.robot_id])
+            not robot.moved and command.charging and (robot.position == self._bay(robot.robot_id))
         )
         loaded = robot.carrying
         self._update_task(robot, command)
@@ -224,8 +242,9 @@ class Simulation:
         task = None
         if robot.task is not None:
             task = TaskView(robot.task.pick, robot.task.dock, robot.carrying)
+        occupied = self._zone(robot).occupied
         nearby = frozenset(
-            cell for move in STEPS if (cell := step(robot.position, move)) in self.occupied
+            cell for move in STEPS if (cell := step(robot.position, move)) in occupied
         )
         return Observation(time, robot.robot_id, robot.position, battery, task, nearby)
 
@@ -233,11 +252,12 @@ class Simulation:
         if command.move is Move.WAIT:
             return
         target = step(robot.position, command.move)
-        if not self.warehouse.is_open(target) or target in self.occupied:
+        occupied = self._zone(robot).occupied
+        if not self.warehouse.is_open(target) or target in occupied:
             robot.error = Error.E_INVALID_MOVE
             return
-        self.occupied.remove(robot.position)
-        self.occupied.add(target)
+        occupied.remove(robot.position)
+        occupied.add(target)
         robot.position = target
         robot.moved = True
 
@@ -247,7 +267,7 @@ class Simulation:
         if task is not None:
             goal = task.dock if robot.carrying else task.pick
         if command.charging:
-            goal = self.warehouse.charger_bays[robot.robot_id]
+            goal = self._bay(robot.robot_id)
         working = task is not None and not command.charging
         at_goal = working and not robot.moved and robot.position == goal
         robot.dwell = robot.dwell + 1 if at_goal else 0
@@ -301,8 +321,8 @@ class Simulation:
         return SimResult(columns, versions, self.released, self.done)
 
 
-def _record(records: dict[str, list[float]], robot: Robot) -> None:
-    records["x"].append(robot.position[0])
+def _record(records: dict[str, list[float]], robot: Robot, offset_x: int) -> None:
+    records["x"].append(robot.position[0] + offset_x)
     records["y"].append(robot.position[1])
     records["speed"].append(1.0 if robot.moved else 0.0)
     records["battery_pct"].append(robot.hardware.battery)

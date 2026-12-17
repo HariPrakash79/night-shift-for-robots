@@ -5,6 +5,7 @@ from enum import StrEnum
 
 ROBOT_COUNT = 100
 MAX_ROBOT_COUNT = 100
+ZONE_ROBOTS = 20  # each zone is its own floor with its own task queue
 SHIFT_HOURS = 8.0
 
 
@@ -34,6 +35,11 @@ class SimConfig:
             raise ValueError(f"robot count must be in 1..{MAX_ROBOT_COUNT}")
         if any(not 0 <= robot < self.robot_count for robot, _ in self.wear):
             raise ValueError(f"wear robot id must be in 0..{self.robot_count - 1}")
+
+    @property
+    def zones(self) -> int:
+        """Number of zones needed for the fleet."""
+        return (self.robot_count + ZONE_ROBOTS - 1) // ZONE_ROBOTS
 
     def has_wear(self, robot_id: int, kind: WearKind) -> bool:
         """True if ``kind`` is enabled for this robot."""

@@ -22,6 +22,7 @@ COLUMNS = [
     "task_state",
     "error_code",
     "software_version",
+    "zone",
 ]
 
 
