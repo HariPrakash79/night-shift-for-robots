@@ -7,7 +7,7 @@ from enum import IntEnum
 import numpy as np
 
 from simulator import physics
-from simulator.config import ROBOT_COUNT, SimConfig, WearKind
+from simulator.config import SimConfig, WearKind
 from simulator.interface import (
     STEPS,
     Cell,
@@ -129,18 +129,19 @@ class Simulation:
 
     def __init__(self, config: SimConfig, factory: ControllerFactory) -> None:
         self.config = config
-        self.warehouse: WarehouseMap = build_warehouse()
-        shape = (config.ticks, ROBOT_COUNT, len(Sensor))
-        scale = np.tile(NOISE_STD, (ROBOT_COUNT, 1))
-        for robot_id in range(ROBOT_COUNT):
+        robot_count = config.robot_count
+        self.warehouse: WarehouseMap = build_warehouse(robot_count)
+        shape = (config.ticks, robot_count, len(Sensor))
+        scale = np.tile(NOISE_STD, (robot_count, 1))
+        for robot_id in range(robot_count):
             if config.has_wear(robot_id, WearKind.SENSOR):
                 scale[robot_id] *= DIRTY_SENSOR_FACTOR
         self.noise = _rng(config.seed, _NOISE).standard_normal(shape) * scale
         self.missing = _rng(config.seed, _MISSING).random(shape) < MISSING_RATE
         self.arrivals = _rng(config.seed, _ARRIVALS).random(config.ticks) < TASKS_PER_TICK
         self.locations = _rng(config.seed, _LOCATIONS)
-        charge = _rng(config.seed, _INITIAL).uniform(60.0, 100.0, ROBOT_COUNT)
-        self.robots = [self._new_robot(i, float(charge[i]), factory) for i in range(ROBOT_COUNT)]
+        charge = _rng(config.seed, _INITIAL).uniform(60.0, 100.0, robot_count)
+        self.robots = [self._new_robot(i, float(charge[i]), factory) for i in range(robot_count)]
         self.occupied = {robot.position for robot in self.robots}
         self.queue: deque[Task] = deque()
         self.released = 0
@@ -162,11 +163,12 @@ class Simulation:
     def run(self) -> SimResult:
         """Run every tick and collect telemetry."""
         records: dict[str, list[float]] = {name: [] for name in COLUMNS}
+        robot_count = self.config.robot_count
         for time in range(self.config.ticks):
             self._release_task(time)
             # Rotate who acts first so no robot always wins a contested cell.
-            for offset in range(ROBOT_COUNT):
-                self._advance(self.robots[(time + offset) % ROBOT_COUNT], time)
+            for offset in range(robot_count):
+                self._advance(self.robots[(time + offset) % robot_count], time)
             for robot in self.robots:
                 _record(records, robot)
         return self._result(records)
@@ -281,7 +283,7 @@ class Simulation:
             robot.error = Error.E_STUCK
 
     def _result(self, records: dict[str, list[float]]) -> SimResult:
-        shape = (self.config.ticks, ROBOT_COUNT)
+        shape = (self.config.ticks, self.config.robot_count)
         columns = {name: np.array(values).reshape(shape) for name, values in records.items()}
         sensed = {
             "speed": Sensor.SPEED,

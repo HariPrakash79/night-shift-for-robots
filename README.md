@@ -2,8 +2,10 @@
 
 All robot data is simulated
 
-A deterministic 2D simulation of 20 warehouse robots working 8-hour shifts. It produces
-per-second telemetry to use later for diagnosing robot software and hardware problems.
+A deterministic 2D simulation of 100 warehouse robots by default, with 8-hour shifts configurable via
+`--hours`. It produces per-second telemetry for each robot. Use `--robots 20` for a smaller focused
+run or `--robots N` for 1–100 robots.
+
 This milestone is the simulator and its data only.
 
 ## Run it
@@ -24,7 +26,7 @@ ruff check . && ruff format --check .
 ```
 
 To inject hardware wear (off by default, repeatable), add `--wear ROBOT:KIND` to
-`simulator.run`, with robot `0`..`19` and kind `motor`, `battery` or `sensor`.
+`simulator.run`, with robot `0`..`99` for the default fleet and kind `motor`, `battery` or `sensor`.
 
 ## Layout
 
@@ -55,11 +57,12 @@ the logs.
 ## World and data
 
 - 32×24 grid, 1 tick = 1 s, at most 1 cell per tick. Two shelf blocks, two-wide aisles,
-  10 drop docks along the top, 20 private charger bays along the bottom.
+  10 drop docks along the top, 100 private charger bays along the bottom.
 - Pick tasks arrive at random (about one per 5 s) and go to free robots first come, first
   served. Picking takes 8 s and dropping 5 s.
-- One Parquet row per robot per second: `time, robot_id, x, y, speed, battery_pct,
-  motor_current, motor_temp, task_id, task_state, error_code, software_version`.
+- One Parquet row per robot per second. For 100 robots and an 8-hour shift, that is 2,880,000 rows:
+  `time, robot_id, x, y, speed, battery_pct, motor_current, motor_temp, task_id, task_state,
+  error_code, software_version`.
 - `speed`, `battery_pct`, `motor_current` and `motor_temp` have Gaussian jitter and about 1%
   missing values each. `x` and `y` are exact.
 - `task_state`: `idle, to_pick, picking, to_drop, dropping, done, to_charge, charging,
@@ -111,9 +114,9 @@ Python 3.13.18, WSL2, 12 logical CPUs, 8 workers. Latest results are appended to
 
 | Workload | Elapsed |
 | --- | --- |
-| Full 8-hour shift, including Parquet write | 6.48 s |
-| One 10-minute scenario | 0.11 s |
-| 300 scenarios of 10 minutes | 9.46 s |
+| Full 8-hour shift, including Parquet write | 37.334 s |
+| One 10-minute scenario | 0.945 s |
+| 300 scenarios of 10 minutes | 45.270 s |
 
 ## AI tools used
 

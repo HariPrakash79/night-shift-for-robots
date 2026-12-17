@@ -6,7 +6,7 @@ import pyarrow.parquet as pq
 import pytest
 
 from simulator import baseline, benchmark, run, summary
-from simulator.config import SimConfig, parse_wear
+from simulator.config import ROBOT_COUNT, SimConfig, parse_wear
 from simulator.replay import run_batch
 
 COLUMNS = [
@@ -32,10 +32,17 @@ def test_run_writes_telemetry_and_log_without_wear(tmp_path: Path, capsys) -> No
     )
     table = pq.read_table(out)
     assert table.column_names == COLUMNS
-    assert table.num_rows == 360 * 20
+    assert table.num_rows == 360 * ROBOT_COUNT
     assert set(table["software_version"].to_pylist()) == {"1.0.0"}
     assert "wear" not in log.read_text() and "motor" not in log.read_text()
     assert "tasks done" in capsys.readouterr().out
+
+
+def test_run_supports_a_small_explicit_fleet(tmp_path: Path) -> None:
+    out = tmp_path / "small.parquet"
+    run.main(["--seed", "1", "--hours", "0.1", "--out", str(out), "--robots", "20"])
+    table = pq.read_table(out)
+    assert table.num_rows == 360 * 20
 
 
 def test_summary_reports_each_robot(tmp_path: Path, capsys) -> None:
@@ -50,7 +57,7 @@ def test_summary_reports_each_robot(tmp_path: Path, capsys) -> None:
         assert heading in text
     report = summary.summarize(pq.read_table(out).to_pandas())
     done = json.loads((tmp_path / "log.jsonl").read_text())["tasks_done"]
-    assert len(report) == 20 and report["tasks_done"].sum() == done
+    assert len(report) == ROBOT_COUNT and report["tasks_done"].sum() == done
 
 
 def test_summary_maths_on_known_telemetry() -> None:
@@ -84,10 +91,24 @@ def test_baseline_writes_one_file_per_day(tmp_path: Path) -> None:
 def test_benchmark_records_the_three_timings(tmp_path: Path) -> None:
     log = tmp_path / "bench.jsonl"
     benchmark.main(
-        ["--hours", "0.05", "--minutes", "1", "--count", "3", "--workers", "2", "--log", str(log)]
+        [
+            "--hours",
+            "0.05",
+            "--minutes",
+            "1",
+            "--count",
+            "3",
+            "--workers",
+            "2",
+            "--robots",
+            "20",
+            "--log",
+            str(log),
+        ]
     )
     record = json.loads(log.read_text())
-    assert {"shift_with_parquet_s", "scenario_s", "batch_s"} <= record.keys()
+    assert {"shift_with_parquet_s", "scenario_s", "batch_s", "robot_count"} <= record.keys()
+    assert record["robot_count"] == 20
 
 
 @pytest.mark.parametrize(
@@ -95,7 +116,9 @@ def test_benchmark_records_the_three_timings(tmp_path: Path) -> None:
     [
         {"seed": -1, "ticks": 1},
         {"seed": 1, "ticks": 0},
-        {"seed": 1, "ticks": 1, "wear": ((20, "motor"),)},
+        {"seed": 1, "ticks": 1, "wear": ((100, "motor"),)},
+        {"seed": 1, "ticks": 1, "robot_count": 101},
+        {"seed": 1, "ticks": 1, "robot_count": 0},
     ],
 )
 def test_invalid_config_is_rejected(kwargs) -> None:

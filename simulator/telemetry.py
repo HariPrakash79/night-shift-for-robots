@@ -7,7 +7,6 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from simulator.config import ROBOT_COUNT
 from simulator.engine import Error, SimResult, State
 
 STATE_NAMES = pa.array([state.name.lower() for state in State])
@@ -16,13 +15,13 @@ SENSOR_COLUMNS = ("speed", "battery_pct", "motor_current", "motor_temp")
 
 
 def to_table(result: SimResult) -> pa.Table:
-    """Build the telemetry table, ordered by time then robot_id."""
-    ticks = result.columns["x"].shape[0]
+    """Build telemetry ordered by time, then robot_id."""
+    ticks, robot_count = result.columns["x"].shape
     flat = {name: values.ravel() for name, values in result.columns.items()}
     task_id = flat["task_id"].astype(np.int32)
     data: dict[str, pa.Array] = {
-        "time": pa.array(np.repeat(np.arange(ticks, dtype=np.int32), ROBOT_COUNT)),
-        "robot_id": pa.array(np.tile(np.arange(ROBOT_COUNT, dtype=np.int16), ticks)),
+        "time": pa.array(np.repeat(np.arange(ticks, dtype=np.int32), robot_count)),
+        "robot_id": pa.array(np.tile(np.arange(robot_count, dtype=np.int16), ticks)),
         "x": pa.array(flat["x"].astype(np.int16)),
         "y": pa.array(flat["y"].astype(np.int16)),
     }

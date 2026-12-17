@@ -7,7 +7,7 @@ from pathlib import Path
 
 from robot_code.controller import make_controller
 from simulator import runlog
-from simulator.config import SHIFT_HOURS, SimConfig, hours_to_ticks, parse_wear
+from simulator.config import ROBOT_COUNT, SHIFT_HOURS, SimConfig, hours_to_ticks, parse_wear
 from simulator.engine import simulate
 from simulator.telemetry import digest, write_parquet
 
@@ -45,8 +45,14 @@ def main(argv: Sequence[str] | None = None) -> None:
         help="motor, battery or sensor; repeatable",
     )
     parser.add_argument("--log", type=Path, default=runlog.RUN_LOG)
+    parser.add_argument("--robots", type=int, default=ROBOT_COUNT)
     args = parser.parse_args(argv)
-    config = SimConfig(args.seed, hours_to_ticks(args.hours), tuple(args.wear))
+    config = SimConfig(
+        args.seed,
+        hours_to_ticks(args.hours),
+        tuple(args.wear),
+        robot_count=args.robots,
+    )
     record = run_to_file(config, args.out, args.log)
     print(
         f"wrote {record['out']}: {record['tasks_done']}/{record['tasks_released']} tasks done "

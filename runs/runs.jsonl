@@ -4,3 +4,4 @@
 {"out": "data/baseline/day_03.parquet", "seed": 1003, "ticks": 28800, "tasks_released": 5738, "tasks_done": 5723, "digest": "0e2acf249e1a24898ae0bfe426214612273aaeb89072df7f984a673661b3ea35", "elapsed_s": 6.504}
 {"out": "data/baseline/day_04.parquet", "seed": 1004, "ticks": 28800, "tasks_released": 5901, "tasks_done": 5888, "digest": "6142fac5df53871938ef1b2b911dcd42118786e5846533ae9446600b42ab1d58", "elapsed_s": 6.655}
 {"out": "data/baseline/day_05.parquet", "seed": 1005, "ticks": 28800, "tasks_released": 5715, "tasks_done": 5700, "digest": "3f46083eaea75a8f63f7b71d55cfae55167f7813798c0ba4a0634bb9e2d1e109", "elapsed_s": 6.329}
+{"out": "data/shift_1.parquet", "seed": 1, "ticks": 28800, "tasks_released": 5718, "tasks_done": 5674, "digest": "4979056267304b19b8655e178a34a74af2eaa5d66793aa4253f866563ae8884b", "elapsed_s": 35.291}

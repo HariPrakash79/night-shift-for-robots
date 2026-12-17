@@ -9,12 +9,11 @@ HEIGHT = 24
 SHELF_ROWS = (*range(3, 10), *range(12, 19))
 SHELF_COLUMNS = tuple(x for x in range(2, 30) if x % 4 in (2, 3))
 DOCKS: tuple[Cell, ...] = tuple((x, 0) for x in range(2, 30, 3))
-CHARGER_BAYS: tuple[Cell, ...] = tuple((x, HEIGHT - 1) for x in range(6, 26))
 
 
 @cache
-def build_warehouse() -> WarehouseMap:
-    """Build the warehouse; 20 charger bays, one per robot."""
+def build_warehouse(robot_count: int = 100) -> WarehouseMap:
+    """Build the warehouse and private charger bays for one fleet."""
     shelves = frozenset((x, y) for x in SHELF_COLUMNS for y in SHELF_ROWS)
     pick_faces = tuple(
         (x, y)
@@ -22,4 +21,7 @@ def build_warehouse() -> WarehouseMap:
         for x in range(WIDTH)
         if (x, y) not in shelves and ((x - 1, y) in shelves or (x + 1, y) in shelves)
     )
-    return WarehouseMap(WIDTH, HEIGHT, shelves, DOCKS, CHARGER_BAYS, pick_faces)
+    charger_bays = tuple((x, y) for y in range(HEIGHT - 5, HEIGHT) for x in range(WIDTH))[
+        :robot_count
+    ]
+    return WarehouseMap(WIDTH, HEIGHT, shelves, DOCKS, charger_bays, pick_faces)

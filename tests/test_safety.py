@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from simulator.config import ROBOT_COUNT, SimConfig
+from simulator.config import SimConfig
 from simulator.engine import Error, SimResult, State, simulate
 from simulator.interface import Command, Move, Observation, WarehouseMap
 from simulator.layout import build_warehouse
@@ -18,7 +18,8 @@ def assert_no_collisions(result: SimResult) -> None:
     swapped = (cells[1:, :, None] == cells[:-1, None, :]) & (
         cells[:-1, :, None] == cells[1:, None, :]
     )
-    swapped &= ~np.eye(ROBOT_COUNT, dtype=bool)
+    robot_count = result.columns["x"].shape[1]
+    swapped &= ~np.eye(robot_count, dtype=bool)
     assert not swapped.any(), "robots passed through each other"
 
 

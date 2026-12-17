@@ -3,7 +3,8 @@
 from dataclasses import dataclass
 from enum import StrEnum
 
-ROBOT_COUNT = 20
+ROBOT_COUNT = 100
+MAX_ROBOT_COUNT = 100
 SHIFT_HOURS = 8.0
 
 
@@ -22,14 +23,17 @@ class SimConfig:
     seed: int
     ticks: int
     wear: tuple[tuple[int, WearKind], ...] = ()
+    robot_count: int = ROBOT_COUNT
 
     def __post_init__(self) -> None:
         if self.seed < 0:
             raise ValueError("seed must be non-negative")
         if self.ticks <= 0:
             raise ValueError("duration must be at least one tick")
-        if any(not 0 <= robot < ROBOT_COUNT for robot, _ in self.wear):
-            raise ValueError(f"wear robot id must be in 0..{ROBOT_COUNT - 1}")
+        if not 1 <= self.robot_count <= MAX_ROBOT_COUNT:
+            raise ValueError(f"robot count must be in 1..{MAX_ROBOT_COUNT}")
+        if any(not 0 <= robot < self.robot_count for robot, _ in self.wear):
+            raise ValueError(f"wear robot id must be in 0..{self.robot_count - 1}")
 
     def has_wear(self, robot_id: int, kind: WearKind) -> bool:
         """True if ``kind`` is enabled for this robot."""
