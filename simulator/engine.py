@@ -1,6 +1,9 @@
 """The tick loop. The simulator owns truth; robot_code only proposes commands."""
 
+from array import array
+from bisect import bisect_left
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from enum import IntEnum
 
@@ -74,6 +77,9 @@ COLUMNS = (
     "task_state",
     "error_code",
 )
+INTEGER_COLUMNS = frozenset(("x", "y", "heading", "task_id", "task_state", "error_code"))
+
+Report = Callable[[int, int, bool], None]  # (zone, tick, did any robot in it move)
 
 
 @dataclass(frozen=True)
@@ -92,41 +98,56 @@ def _rng(seed: int, stream: int) -> np.random.Generator:
 
 
 class Simulation:
-    """One run of the fleet; use :func:`simulate`."""
+    """One run of the whole fleet, or of one of its zones; use :func:`simulate`."""
 
-    def __init__(self, config: SimConfig, factory: ControllerFactory) -> None:
+    def __init__(
+        self, config: SimConfig, factory: ControllerFactory, only_zone: int | None = None
+    ) -> None:
         self.config = config
         self.scenario = config.scenario
         self.warehouse: WarehouseMap = build_warehouse()
-        robot_count = config.robot_count
-        self._draw_randomness()
-        charge = _rng(config.seed, _INITIAL).uniform(60.0, 100.0, robot_count)
-        self.robots = [self._new_robot(i, float(charge[i]), factory) for i in range(robot_count)]
-        self.zones = [
-            Zone({r.position for r in self.robots[first : first + ZONE_ROBOTS]}, deque())
-            for first in range(0, robot_count, ZONE_ROBOTS)
-        ]
+        zone_ids = range(config.zones) if only_zone is None else (only_zone,)
+        self.first = zone_ids[0] * ZONE_ROBOTS
+        end = min(config.robot_count, (zone_ids[-1] + 1) * ZONE_ROBOTS)
+        self._draw_randomness(slice(self.first, end))
+        charge = _rng(config.seed, _INITIAL).uniform(60.0, 100.0, config.robot_count)
+        self.robots = {
+            i: self._new_robot(i, float(charge[i]), factory) for i in range(self.first, end)
+        }
+        self.zones = {
+            index: Zone(
+                {r.position for i, r in self.robots.items() if i // ZONE_ROBOTS == index}, deque()
+            )
+            for index in zone_ids
+        }
         self.boot_bus = {
             member: tuple(sorted(group)) for group in self.scenario.boot_groups for member in group
         }
         self.released = 0
         self.done = 0
 
-    def _draw_randomness(self) -> None:
+    def _draw_randomness(self, mine: slice) -> None:
+        """Draw for the whole fleet, then keep only the robots simulated here."""
         config = self.config
         shape = (config.ticks, config.robot_count, len(Sensor))
         scale = np.tile(NOISE_STD, (config.robot_count, 1))
         for robot_id in range(config.robot_count):
             if config.has_wear(robot_id, WearKind.SENSOR):
                 scale[robot_id] *= DIRTY_SENSOR_FACTOR
-        self.noise = _rng(config.seed, _NOISE).standard_normal(shape) * scale
-        self.missing = _rng(config.seed, _MISSING).random(shape) < MISSING_RATE
+        noise = _rng(config.seed, _NOISE).standard_normal(shape) * scale
+        self.noise = noise[:, mine].copy()
+        self.missing = (_rng(config.seed, _MISSING).random(shape) < MISSING_RATE)[:, mine].copy()
         per_zone = (config.ticks, config.zones)
-        self.arrivals = _rng(config.seed, _ARRIVALS).random(per_zone)
+        rate = np.full((config.ticks, 1), TASKS_PER_TICK)
+        for start, end in self.scenario.busy:
+            rate[start:end] = TASKS_PER_TICK * BUSY_FACTOR
+        self.arrivals = _rng(config.seed, _ARRIVALS).random(per_zone) < rate
+        # Fleet-wide task numbers are fixed in advance, so zones can run separately.
+        self.task_ids = self.arrivals.ravel().cumsum().reshape(per_zone) - 1
         # One draw per tick and zone, so a task's location never depends on earlier arrivals.
         sizes = (len(self.warehouse.pick_faces), len(self.warehouse.docks))
         self.locations = _rng(config.seed, _LOCATIONS).integers(sizes, size=(*per_zone, 2))
-        starts = _rng(config.seed, _LINK).random(shape[:2]) < LINK_DROP_RATE
+        starts = (_rng(config.seed, _LINK).random(shape[:2]) < LINK_DROP_RATE)[:, mine]
         self.link_down = starts.copy()
         for delay in range(1, LINK_DROP_TICKS):
             self.link_down[delay:] |= starts[:-delay]
@@ -151,28 +172,33 @@ class Simulation:
     def _zone(self, robot: Robot) -> Zone:
         return self.zones[robot.robot_id // ZONE_ROBOTS]
 
-    def run(self) -> SimResult:
+    def run(self, report: Report | None = None) -> SimResult:
         """Run every tick and collect telemetry."""
-        records: dict[str, list[float]] = {name: [] for name in COLUMNS}
-        robot_count = self.config.robot_count
+        records = {name: array("q" if name in INTEGER_COLUMNS else "d") for name in COLUMNS}
+        members = list(self.robots)
         for time in range(self.config.ticks):
             self._update_floor(time)
             # Rotate who acts first so no robot always wins a contested cell.
-            for offset in range(robot_count):
-                self._advance(self.robots[(time + offset) % robot_count], time)
-            for robot in self.robots:
+            split = bisect_left(members, time % self.config.robot_count)
+            for robot_id in members[split:] + members[:split]:
+                self._advance(self.robots[robot_id], time)
+            for robot in self.robots.values():
                 self._record(records, robot, time)
+            if report is not None:
+                moved = {i // ZONE_ROBOTS for i, robot in self.robots.items() if robot.moved}
+                for index in self.zones:
+                    report(index, time, index in moved)
         return self._result(records)
 
     def _update_floor(self, time: int) -> None:
-        rate = TASKS_PER_TICK * (BUSY_FACTOR if self.scenario.is_busy(time) else 1.0)
         picks, docks = self.warehouse.pick_faces, self.warehouse.docks
-        for index, zone in enumerate(self.zones):
+        for index, zone in self.zones.items():
             zone.closed = self.scenario.closed_cells(time, index)
-            if self.arrivals[time, index] >= rate:
+            if not self.arrivals[time, index]:
                 continue
             pick, dock_index = self.locations[time, index]
-            zone.queue.append(Task(self.released, picks[pick], docks[dock_index]))
+            task_id = int(self.task_ids[time, index])
+            zone.queue.append(Task(task_id, picks[pick], docks[dock_index]))
             self.released += 1
 
     def _advance(self, robot: Robot, time: int) -> None:
@@ -215,7 +241,10 @@ class Simulation:
 
     def _command(self, robot: Robot, time: int) -> tuple[Command, bool]:
         """Return the command in force and whether it is a leftover from an earlier tick."""
-        cut_off = robot.robot_id in self.scenario.weak_link and self.link_down[time, robot.robot_id]
+        cut_off = (
+            robot.robot_id in self.scenario.weak_link
+            and self.link_down[time, robot.robot_id - self.first]
+        )
         if not cut_off:
             command = robot.controller.decide(self._observe(robot, time))
             robot.last_command, robot.last_command_time = command, time
@@ -247,10 +276,9 @@ class Simulation:
 
     def _observe(self, robot: Robot, time: int) -> Observation:
         battery: float | None = None
-        if not self.missing[time, robot.robot_id, Sensor.BATTERY]:
-            noisy = (
-                self._voltage_pct(robot, time) + self.noise[time, robot.robot_id, Sensor.BATTERY]
-            )
+        column = robot.robot_id - self.first
+        if not self.missing[time, column, Sensor.BATTERY]:
+            noisy = self._voltage_pct(robot, time) + self.noise[time, column, Sensor.BATTERY]
             battery = float(min(100.0, max(0.0, noisy)))
         task = None
         if robot.task is not None:
@@ -332,7 +360,7 @@ class Simulation:
         if robot.blocked_ticks >= STUCK_TICKS and robot.error is Error.NONE:
             robot.error = Error.E_STUCK
 
-    def _record(self, records: dict[str, list[float]], robot: Robot, time: int) -> None:
+    def _record(self, records: dict[str, array], robot: Robot, time: int) -> None:
         records["x"].append(robot.position[0] + WIDTH * (robot.robot_id // ZONE_ROBOTS))
         records["y"].append(robot.position[1])
         records["heading"].append(robot.heading)
@@ -346,8 +374,8 @@ class Simulation:
         if robot.state is State.DONE:
             robot.task = None  # released only after the completion tick is recorded
 
-    def _result(self, records: dict[str, list[float]]) -> SimResult:
-        shape = (self.config.ticks, self.config.robot_count)
+    def _result(self, records: dict[str, array]) -> SimResult:
+        shape = (self.config.ticks, len(self.robots))
         columns = {name: np.array(values).reshape(shape) for name, values in records.items()}
         sensed = {
             "speed": Sensor.SPEED,
@@ -361,8 +389,8 @@ class Simulation:
                 reading = np.clip(reading, 0.0, 100.0 if sensor is Sensor.BATTERY else None)
             reading[self.missing[:, :, sensor]] = np.nan
             columns[name] = reading.astype(np.float32)
-        versions = tuple(robot.controller.software_version for robot in self.robots)
-        masses = tuple(robot.mass_kg for robot in self.robots)
+        versions = tuple(robot.controller.software_version for robot in self.robots.values())
+        masses = tuple(robot.mass_kg for robot in self.robots.values())
         return SimResult(columns, versions, masses, self.released, self.done)
 
 

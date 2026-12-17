@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def _worn(kind: WearKind, ticks: int = TWO_HOURS) -> SimResult:
-    return simulate(SimConfig(1, ticks, ((ROBOT, kind),)), make_controller)
+    return simulate(SimConfig(1, ticks, ((ROBOT, kind),), robot_count=20), make_controller)
 
 
 def _moving_mean(result: SimResult, column: str) -> float:
@@ -66,7 +66,7 @@ def test_severe_heat_and_empty_battery_are_handled() -> None:
     original = physics.OVERHEAT_C, physics.COOLED_C, physics.DRAIN_PCT_PER_AMP
     physics.OVERHEAT_C, physics.COOLED_C, physics.DRAIN_PCT_PER_AMP = 40.0, 30.0, 0.2
     try:
-        result = simulate(SimConfig(1, 3600), make_controller)
+        result = simulate(SimConfig(1, 3600, robot_count=20), make_controller)
     finally:
         physics.OVERHEAT_C, physics.COOLED_C, physics.DRAIN_PCT_PER_AMP = original
     codes = result.columns["error_code"]

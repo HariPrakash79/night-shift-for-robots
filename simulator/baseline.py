@@ -1,11 +1,13 @@
 """CLI: write several healthy shifts to use as a reference baseline."""
 
 import argparse
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 
 from simulator import runlog
 from simulator.config import ROBOT_COUNT, SHIFT_HOURS, SimConfig, hours_to_ticks
+from simulator.progress import StalledRunError
 from simulator.run import run_to_file
 
 BASE_SEED = 1000  # day N uses seed BASE_SEED + N
@@ -29,7 +31,11 @@ def main(argv: Sequence[str] | None = None) -> None:
             hours_to_ticks(args.hours),
             robot_count=args.robots,
         )
-        record = run_to_file(config, args.out / f"day_{day:02d}.parquet", args.log)
+        path = args.out / f"day_{day:02d}.parquet"
+        try:
+            record = run_to_file(config, path, args.log, progress=sys.stderr)
+        except StalledRunError as error:
+            sys.exit(f"\nstopped: {error}")
         print(
             f"wrote {record['out']}: {record['tasks_done']}/{record['tasks_released']} tasks "
             f"done in {record['elapsed_s']} s"

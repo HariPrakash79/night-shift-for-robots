@@ -98,6 +98,15 @@ between charges). *Errors* counts episodes, not seconds.
 - **Simple robot behaviour.** Follow a cached shortest-path distance field; if blocked for a
   few seconds, step aside in a fixed pseudo-random direction.
 
+## Long runs
+
+- The zones share nothing, so `simulator.run`, `baseline` and `benchmark` simulate them in parallel
+  processes (`simulator/parallel.py`). Output is identical to a serial run, which tests assert
+  against a fingerprint recorded before the change.
+- A progress line shows simulated time, real time and estimated time left.
+- A run stops if no robot anywhere has moved for 5 simulated minutes. A fleet of one or two
+  robots can trip this simply by charging.
+
 ## Replaying 300 scenarios
 
 A scenario is a fresh short run fully defined by `SimConfig(seed, ticks, wear)`, so

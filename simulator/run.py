@@ -1,21 +1,26 @@
 """CLI: simulate one shift and write its telemetry."""
 
 import argparse
+import sys
 import time
 from collections.abc import Sequence
 from pathlib import Path
+from typing import TextIO
 
 from robot_code.controller import make_controller
 from simulator import runlog
 from simulator.config import ROBOT_COUNT, SHIFT_HOURS, SimConfig, hours_to_ticks, parse_wear
-from simulator.engine import simulate
+from simulator.parallel import run_zones
+from simulator.progress import StalledRunError
 from simulator.telemetry import digest, write_parquet
 
 
-def run_to_file(config: SimConfig, out: Path, log: Path) -> dict[str, object]:
+def run_to_file(
+    config: SimConfig, out: Path, log: Path, progress: TextIO | None = None
+) -> dict[str, object]:
     """Simulate, write Parquet, log and return the record."""
     started = time.perf_counter()  # measurement only; never an input to the simulation
-    result = simulate(config, make_controller)
+    result = run_zones(config, make_controller, out=progress)
     write_parquet(result, out)
     record: dict[str, object] = {
         "out": str(out),
@@ -53,7 +58,10 @@ def main(argv: Sequence[str] | None = None) -> None:
         tuple(args.wear),
         robot_count=args.robots,
     )
-    record = run_to_file(config, args.out, args.log)
+    try:
+        record = run_to_file(config, args.out, args.log, progress=sys.stderr)
+    except StalledRunError as error:
+        sys.exit(f"\nstopped: {error}")
     print(
         f"wrote {record['out']}: {record['tasks_done']}/{record['tasks_released']} tasks done "
         f"in {record['elapsed_s']} s"
