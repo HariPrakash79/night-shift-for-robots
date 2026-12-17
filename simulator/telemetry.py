@@ -25,6 +25,7 @@ def to_table(result: SimResult) -> pa.Table:
         "robot_id": pa.array(np.tile(np.arange(robot_count, dtype=np.int16), ticks)),
         "x": pa.array(flat["x"].astype(np.int16)),
         "y": pa.array(flat["y"].astype(np.int16)),
+        "heading": pa.array(flat["heading"].astype(np.int8)),
     }
     for name in SENSOR_COLUMNS:
         data[name] = pa.array(flat[name], mask=np.isnan(flat[name]))
@@ -33,6 +34,8 @@ def to_table(result: SimResult) -> pa.Table:
     data["error_code"] = ERROR_NAMES.take(pa.array(flat["error_code"].astype(np.int8)))
     versions = pa.array(result.software_versions)
     data["software_version"] = versions.take(data["robot_id"])
+    masses = np.array(result.masses_kg, dtype=np.float32)
+    data["mass_kg"] = pa.array(np.tile(masses, ticks))
     data["zone"] = pa.array(np.tile(np.arange(robot_count, dtype=np.int8) // ZONE_ROBOTS, ticks))
     return pa.table(data)
 

@@ -4,7 +4,7 @@ import numpy as np
 
 from simulator.config import SimConfig
 from simulator.engine import Error, SimResult, State, simulate
-from simulator.interface import Command, Move, Observation, WarehouseMap
+from simulator.interface import Command, Observation, WarehouseMap
 from simulator.layout import WIDTH, build_warehouse
 
 
@@ -51,7 +51,7 @@ class Bulldozer:
     software_version = "broken"
 
     def decide(self, observation: Observation) -> Command:
-        return Command(Move.NORTH)
+        return Command(turn=0)  # robots start facing north
 
 
 def test_simulator_blocks_unsafe_moves_and_flags_them() -> None:

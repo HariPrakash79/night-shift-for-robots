@@ -14,6 +14,7 @@ COLUMNS = [
     "robot_id",
     "x",
     "y",
+    "heading",
     "speed",
     "battery_pct",
     "motor_current",
@@ -22,6 +23,7 @@ COLUMNS = [
     "task_state",
     "error_code",
     "software_version",
+    "mass_kg",
     "zone",
 ]
 

@@ -3,6 +3,8 @@
 from dataclasses import dataclass
 from enum import StrEnum
 
+from simulator.scenario import Scenario
+
 ROBOT_COUNT = 100
 MAX_ROBOT_COUNT = 100
 ZONE_ROBOTS = 20  # each zone is its own floor with its own task queue
@@ -25,6 +27,7 @@ class SimConfig:
     ticks: int
     wear: tuple[tuple[int, WearKind], ...] = ()
     robot_count: int = ROBOT_COUNT
+    scenario: Scenario = Scenario()
 
     def __post_init__(self) -> None:
         if self.seed < 0:

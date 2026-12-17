@@ -2,9 +2,9 @@
 
 All robot data is simulated
 
-A deterministic 2D simulation of 100 warehouse robots by default, with 8-hour shifts configurable via
-`--hours`. It produces per-second telemetry for each robot. Use `--robots 20` for a smaller focused
-run or `--robots N` for 1–100 robots.
+A deterministic 2D simulation of 100 warehouse robots in five zones of 20, working 8-hour shifts
+(configurable via `--hours`). It produces per-second telemetry for each robot. Use `--robots N`
+for 1–100 robots.
 
 This milestone is the simulator and its data only.
 
@@ -47,28 +47,33 @@ deny them write access to `simulator/`.
 `simulator/interface.py` is the only contract. The simulator builds one `RobotController`
 per robot and calls `decide(Observation) -> Command` once per second.
 
-- `Observation`: time, robot id, position, battery *sensor reading* (may be `None`), current
-  task, and which adjacent cells hold a robot.
-- `Command`: one move (or wait), plus `charging` to stop receiving new tasks.
+- `Observation`: time, robot id, position, odometry, IMU headings, battery *sensor reading* (may
+  be `None`), charger contact, mass, current task, adjacent cells that are not free, and any
+  request to back out of a dock.
+- `Command`: a turn-and-drive (or stay), `charging`, `arrived`, docking speed, wheel speeds for
+  backing out, and how long the drive may keep going without a newer command.
 
 Wear settings, true battery level and motor state are not in the interface, the telemetry or
 the logs.
 
 ## World and data
 
-- 32×24 grid, 1 tick = 1 s, at most 1 cell per tick. Two shelf blocks, two-wide aisles,
-  10 drop docks along the top, 100 private charger bays along the bottom.
-- Pick tasks arrive at random (about one per 5 s) and go to free robots first come, first
-  served. Picking takes 8 s and dropping 5 s.
+- Five identical zones side by side, each a 32×24 grid with two shelf blocks, two-wide aisles,
+  10 drop docks along the top and 20 private charger bays along the bottom. Robots never leave
+  their zone. 1 tick = 1 s, at most 1 cell per tick.
+- Pick tasks arrive at random in each zone (about one per 5 s) and go to that zone's free robots
+  first come, first served. Picking takes 8 s and dropping 5 s, then the robot backs out of the
+  dock. Charging starts only once the robot has crept onto the charger contacts.
+- `simulator/scenario.py` can switch on world conditions such as busy periods and closed aisles.
 - One Parquet row per robot per second. For 100 robots and an 8-hour shift, that is 2,880,000 rows:
-  `time, robot_id, x, y, speed, battery_pct, motor_current, motor_temp, task_id, task_state,
-  error_code, software_version`.
+  `time, robot_id, x, y, heading, speed, battery_pct, motor_current, motor_temp, task_id,
+  task_state, error_code, software_version, mass_kg, zone`. `x` spans all zones (32 per zone).
 - `speed`, `battery_pct`, `motor_current` and `motor_temp` have Gaussian jitter and about 1%
   missing values each. `x` and `y` are exact.
 - `task_state`: `idle, to_pick, picking, to_drop, dropping, done, to_charge, charging,
-  blocked, fault`. A `done` row marks a completed task.
+  blocked, fault, docking, backing_out`. A `done` row marks a completed task.
 - `error_code`: `NONE, E_INVALID_MOVE, E_STUCK` (30 s blocked), `E_OVERHEAT` (stops until
-  cool), `E_BATTERY_EMPTY` (service recharge where it stands).
+  cool), `E_BATTERY_EMPTY` (service recharge where it stands), `E_DOCK_STALL`, `E_BUMP`.
 
 | Wear | Effect |
 | --- | --- |
