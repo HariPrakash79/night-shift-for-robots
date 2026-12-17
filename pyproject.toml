@@ -3,7 +3,7 @@ pythonpath = ["."]
 testpaths = ["tests"]
 
 [tool.coverage.run]
-source = ["simulator", "robot_code"]
+source = ["simulator", "robot_code", "crew"]
 branch = true
 
 [tool.ruff]
