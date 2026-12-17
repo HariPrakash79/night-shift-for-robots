@@ -107,6 +107,24 @@ between charges). *Errors* counts episodes, not seconds.
 - A run stops if no robot anywhere has moved for 5 simulated minutes. A fleet of one or two
   robots can trip this simply by charging.
 
+## The Watcher
+
+```bash
+python -m crew.profile data/baseline/ --out runs/watcher_profile.json
+python -m crew.watcher data/incidents/incident_07.parquet --out runs/incident_07/
+```
+
+Plain statistics, no AI model. It writes `incident.json` with facts only: which robots, when,
+which numbers are off and by how much, and minutes lost.
+
+- Numbers per robot: minutes lost, tasks per hour, battery use, motor current while moving,
+  motor temperature, docking time per visit and temperature sensor jitter.
+- A robot is reported only if it is worse than its own healthy history **and** than the other
+  robots in the same shift. A change shared by most of the fleet is reported as a fleet finding.
+- Each hour is checked as well as the whole shift, so a short disturbance is not averaged away.
+- Limits come from healthy shifts only: each day is scored against the others and the limit is
+  1.2 times the worst healthy score.
+
 ## Replaying 300 scenarios
 
 A scenario is a fresh short run fully defined by `SimConfig(seed, ticks, wear)`, so
