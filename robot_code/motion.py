@@ -9,7 +9,7 @@ TURN_RATE = 1.0
 def wheel_speeds(linear: float, angular: float) -> tuple[float, float]:
     """Return (left, right); the turn is gentler at creeping speed."""
     if abs(linear) < CREEP_SPEED:
-        angular *= abs(linear) / CREEP_SPEED
+        angular *= linear / CREEP_SPEED
     half = angular * WHEEL_BASE_M / 2
     return (linear - half, linear + half)
 

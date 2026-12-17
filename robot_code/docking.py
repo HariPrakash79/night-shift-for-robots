@@ -5,5 +5,5 @@ REFERENCE_MASS_KG = 30.0
 
 
 def dock_speed(mass_kg: float) -> float:
-    """Heavier robots need more speed to seat on the contacts."""
-    return BASE_DOCK_SPEED * mass_kg / REFERENCE_MASS_KG
+    """Scale the approach with mass, within the safe contact speed."""
+    return min(BASE_DOCK_SPEED, BASE_DOCK_SPEED * mass_kg / REFERENCE_MASS_KG)

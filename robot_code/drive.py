@@ -2,7 +2,7 @@
 
 from simulator.interface import HEADINGS, Move
 
-COMMAND_TIMEOUT_S = 1
+COMMAND_TIMEOUT_S = 10
 
 
 def quarter_turns(move: Move, heading: int) -> int | None:

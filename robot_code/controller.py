@@ -9,7 +9,7 @@ from robot_code.motion import reverse_out
 from robot_code.navigation import Navigator
 from simulator.interface import Cell, Command, Observation, WarehouseMap
 
-SOFTWARE_VERSION = "1.0.0"
+SOFTWARE_VERSION = "2.0.0"
 
 
 class GridController:

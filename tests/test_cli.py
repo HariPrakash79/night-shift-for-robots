@@ -5,6 +5,7 @@ import pandas as pd
 import pyarrow.parquet as pq
 import pytest
 
+from robot_code.controller import SOFTWARE_VERSION
 from simulator import baseline, benchmark, run, summary
 from simulator.config import ROBOT_COUNT, SimConfig, parse_wear
 from simulator.replay import run_batch
@@ -49,7 +50,7 @@ def test_run_writes_telemetry_and_log_without_wear(tmp_path: Path, capsys) -> No
     table = pq.read_table(out)
     assert table.column_names == COLUMNS
     assert table.num_rows == 360 * ROBOT_COUNT
-    assert set(table["software_version"].to_pylist()) == {"1.0.0"}
+    assert set(table["software_version"].to_pylist()) == {SOFTWARE_VERSION}
     assert "wear" not in log.read_text() and "motor" not in log.read_text()
     assert "tasks done" in capsys.readouterr().out
 
