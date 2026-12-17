@@ -77,8 +77,8 @@ the logs.
 
 | Wear | Effect |
 | --- | --- |
-| `motor` | 1.4× current at the same speed, so more heat and more battery drain |
-| `battery` | 60% of normal capacity |
+| `motor` | 2.1× current at the same speed, so more heat and more battery drain |
+| `battery` | 25% of normal capacity |
 | `sensor` | 5× noise on that robot's four sensor channels |
 
 **Summary definitions.** *Minutes lost* is each task's time beyond its shortest route plus
