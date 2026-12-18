@@ -11,9 +11,75 @@ from typing import Any
 import pandas as pd
 import pyarrow.parquet as pq
 
-COLUMNS = ["time", "robot_id", "task_state", "error_code", "task_id", "motor_current", "speed"]
+COLUMNS = [
+    "time",
+    "robot_id",
+    "task_state",
+    "error_code",
+    "task_id",
+    "motor_current",
+    "speed",
+    "x",
+    "y",
+    "heading",
+]
 LONGEST_RUNS = 3
 MAX_ROBOTS = 12
+LEAD_IN_ROWS = 8
+LEAD_IN_EPISODES = 2
+CONTEXT_ROBOTS = 6
+
+
+def _episodes(robot: pd.DataFrame) -> list[tuple[int, str, int]]:
+    """(first row index, error code, rows) for each unbroken run of one error code."""
+    codes = robot["error_code"].astype(str).to_numpy()
+    found: list[tuple[int, str, int]] = []
+    start = 0
+    for index in range(1, len(codes) + 1):
+        if index == len(codes) or codes[index] != codes[start]:
+            if codes[start] != "NONE":
+                found.append((start, codes[start], index - start))
+            start = index
+    return found
+
+
+def _error_episodes(robot: pd.DataFrame, step: int) -> dict[str, Any]:
+    """How many separate episodes of each error, how long they last, and what led into them."""
+    robot = robot.reset_index(drop=True)
+    episodes = _episodes(robot)
+    by_code: dict[str, list[int]] = {}
+    for _, code, rows in episodes:
+        by_code.setdefault(code, []).append(rows * step)
+    summary = {
+        code: {
+            "episodes": len(lengths),
+            "median_seconds": int(pd.Series(lengths).median()),
+            "max_seconds": max(lengths),
+        }
+        for code, lengths in by_code.items()
+    }
+    lead_ins = []
+    for first, code, rows in episodes[:LEAD_IN_EPISODES]:
+        before = robot.iloc[max(0, first - LEAD_IN_ROWS) : first]
+        after = robot.iloc[first + rows : first + rows + 1]
+        lead_ins.append(
+            {
+                "error": code,
+                "starts_at_s": int(robot.loc[first, "time"]),
+                "rows_before": [_row(r) for r in before.itertuples()],
+                "first_row_with_error": _row(next(robot.iloc[first : first + 1].itertuples())),
+                "row_after_error_ends": [_row(r) for r in after.itertuples()],
+            }
+        )
+    return {"error_episodes": summary, "lead_in_to_first_errors": lead_ins}
+
+
+def _row(row: Any) -> str:
+    """One telemetry row as short text."""
+    return (
+        f"t={int(row.time)} {row.task_state} at ({int(row.x)},{int(row.y)}) "
+        f"heading={int(row.heading)} speed={row.speed:.0f} error={row.error_code}"
+    )
 
 
 def _step(times: pd.Series) -> int:
@@ -64,13 +130,17 @@ def digest(shift: Path, robot_ids: list[int]) -> dict[str, Any]:
     others = seconds.drop(index=[r for r in robot_ids if r in seconds.index])
     moving = frame["speed"] > 0.5
     robots = []
-    for robot_id in flagged:
+    for position, robot_id in enumerate(flagged):
         mine = frame[frame["robot_id"] == robot_id]
+        episodes = _error_episodes(mine, step)
+        if position >= CONTEXT_ROBOTS:  # the lead-in traces are long; keep them for a few
+            episodes.pop("lead_in_to_first_errors")
         robots.append(
             {
                 "robot_id": robot_id,
                 "state_seconds": {k: int(v) for k, v in seconds.loc[robot_id].items() if v},
                 "error_rows": _errors(mine),
+                **episodes,
                 "longest_non_idle_stretches": _longest_runs(mine, step),
                 "tasks_done": int((mine["task_state"] == "done").sum()),
                 "mean_motor_current_moving_a": round(

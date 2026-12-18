@@ -4,6 +4,7 @@ import json
 import subprocess
 from pathlib import Path
 
+import pandas as pd
 import pytest
 
 from crew import checker, codebase, evidence, replay_job, spec
@@ -146,6 +147,33 @@ def test_test_results_are_parsed(tmp_path: Path) -> None:
     (tmp_path / "test_b.py").write_text("def test_bad():\n    assert False\n")
     bad = checker.run_tests(tmp_path)
     assert bad["exit_code"] != 0 and bad["failed"] == 1
+
+
+def test_error_episodes_are_counted_with_the_rows_that_lead_into_them() -> None:
+    states = ["to_pick"] * 10 + ["fault"] * 4 + ["to_pick"] * 6 + ["fault"] * 2
+    codes = ["NONE"] * 10 + ["E_BUMP"] * 4 + ["NONE"] * 6 + ["E_BUMP"] * 2
+    frame = pd.DataFrame(
+        {
+            "time": range(22),
+            "robot_id": 3,
+            "task_state": states,
+            "error_code": codes,
+            "x": range(22),
+            "y": 5,
+            "heading": 1,
+            "speed": 1.0,
+        }
+    )
+    found = evidence._error_episodes(frame, 1)
+    assert found["error_episodes"] == {
+        "E_BUMP": {"episodes": 2, "median_seconds": 3, "max_seconds": 4}
+    }
+    first, second = found["lead_in_to_first_errors"]
+    assert first["starts_at_s"] == 10 and len(first["rows_before"]) == evidence.LEAD_IN_ROWS
+    assert first["rows_before"][-1] == "t=9 to_pick at (9,5) heading=1 speed=1 error=NONE"
+    assert "fault" in first["first_row_with_error"]
+    assert second["row_after_error_ends"] == []
+    assert evidence._error_episodes(frame.assign(error_code="NONE"), 1)["error_episodes"] == {}
 
 
 def test_the_evidence_digest_holds_facts_for_flagged_and_other_robots(tmp_path: Path) -> None:

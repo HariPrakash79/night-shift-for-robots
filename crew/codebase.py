@@ -97,6 +97,11 @@ def diff(before: Path, after: Path) -> str:
     return "".join(chunks)
 
 
+def contract_text(root: Path) -> str:
+    """The interface file robot_code is written against."""
+    return (root / "simulator" / "interface.py").read_text(encoding="utf-8")
+
+
 def source_text(root: Path) -> str:
     """Every robot_code source file, with its path, as one block of text."""
     parts = []

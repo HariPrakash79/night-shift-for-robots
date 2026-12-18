@@ -78,6 +78,8 @@ def test_the_analyst_makes_one_toolless_request_from_an_empty_folder(
     prompt = (tmp_path / "analyst_prompt.txt").read_text()
     assert "### robot_code/drive.py" in prompt and "answer_key" not in prompt
     assert "## Telemetry digest" in prompt and "tests/" not in prompt
+    assert "## Telemetry dictionary" in prompt and "class Command" in prompt
+    assert "rival explanations" in prompt and '"alternatives"' in prompt
     assert json.loads((tmp_path / "analyst_result.json").read_text())["usage"]
 
 
