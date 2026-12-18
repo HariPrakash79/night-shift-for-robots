@@ -24,7 +24,7 @@ SCHEMA: dict[str, Any] = {
     "required": ["cause", "confidence", "evidence"],
     "properties": {
         "cause": {"enum": list(CAUSES)},
-        "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+        "confidence": {"type": "number"},  # the range is checked in validate()
         "evidence": {
             "type": "object",
             "additionalProperties": False,
@@ -42,8 +42,8 @@ SCHEMA: dict[str, Any] = {
                         },
                     },
                 },
-                "file": {"type": ["string", "null"]},
-                "function": {"type": ["string", "null"]},
+                "file": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+                "function": {"anyOf": [{"type": "string"}, {"type": "null"}]},
                 "summary": {"type": "string"},
             },
         },
