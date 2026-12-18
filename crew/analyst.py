@@ -1,0 +1,152 @@
+"""The Analyst: one model request that classifies an incident from facts and source code.
+
+It gets everything as text in a single prompt and runs with every tool denied from an empty
+folder, so it cannot read the answer key, Git history or tests. Its output is checked
+before it is saved.
+"""
+
+import json
+import tempfile
+from pathlib import Path
+from typing import Any
+
+from crew import codebase
+from crew.evidence import digest
+from crew.tirion_cli import CliRun, Runner, run_tirion, usage
+
+CAUSES = ("code_bug", "worn_part", "false_alarm")
+TIMEOUT_S = 300
+PROMPT_VERSION = 1
+
+SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["cause", "confidence", "evidence"],
+    "properties": {
+        "cause": {"enum": list(CAUSES)},
+        "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+        "evidence": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["numbers", "file", "function", "summary"],
+            "properties": {
+                "numbers": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "required": ["metric", "observation"],
+                        "properties": {
+                            "metric": {"type": "string"},
+                            "observation": {"type": "string"},
+                        },
+                    },
+                },
+                "file": {"type": ["string", "null"]},
+                "function": {"type": ["string", "null"]},
+                "summary": {"type": "string"},
+            },
+        },
+    },
+}
+
+INSTRUCTIONS = """\
+You are the analyst of a warehouse robot fleet. A statistical watcher flagged a shift.
+Decide what kind of problem it is, using only the text below. Do not use any tool.
+
+Causes:
+- code_bug: the robot software misbehaves under some condition. Cite the file and function.
+- worn_part: the software is fine and a physical part (motor, battery, sensor) has degraded
+  on specific robots. Set file and function to null.
+- false_alarm: nothing is broken; the whole fleet or the whole floor was affected by
+  ordinary conditions such as demand or a blocked aisle. Set file and function to null.
+
+Evidence must quote numbers from the facts below. Confidence is between 0 and 1.
+Reply with one JSON object that matches the required schema and nothing else.
+"""
+
+
+def build_prompt(incident: dict[str, Any], facts: dict[str, Any], code: str) -> str:
+    """The single prompt, as plain text."""
+    return (
+        f"{INSTRUCTIONS}\n## Watcher report (incident.json)\n{json.dumps(incident, indent=1)}\n\n"
+        f"## Telemetry digest\n{json.dumps(facts, indent=1)}\n\n"
+        f"## Deployed robot_code\n{code}\n"
+    )
+
+
+def validate(analysis: Any, root: Path) -> dict[str, Any]:
+    """Reject anything outside the schema, or a code_bug that cites no real file."""
+    if not isinstance(analysis, dict):
+        raise ValueError("analysis is not a JSON object")
+    cause, confidence = analysis.get("cause"), analysis.get("confidence")
+    evidence = analysis.get("evidence")
+    if cause not in CAUSES:
+        raise ValueError(f"cause must be one of {CAUSES}, got {cause!r}")
+    if not isinstance(confidence, (int, float)) or not 0 <= confidence <= 1:
+        raise ValueError("confidence must be a number from 0 to 1")
+    if not isinstance(evidence, dict) or not isinstance(evidence.get("numbers"), list):
+        raise ValueError("evidence must have a list of numbers")
+    if cause == "code_bug":
+        name = evidence.get("file")
+        if not isinstance(name, str) or not name.startswith("robot_code/"):
+            raise ValueError("a code_bug must name a file under robot_code/")
+        if not (root / name).is_file():
+            raise ValueError(f"{name} does not exist in the deployed code")
+        if not evidence.get("function"):
+            raise ValueError("a code_bug must name a function")
+    return analysis
+
+
+def analyse(
+    incident: dict[str, Any],
+    shift: Path,
+    deployed: Path,
+    out_dir: Path,
+    runner: Runner | None = None,
+) -> tuple[dict[str, Any], CliRun]:
+    """Run the one model request and return the validated analysis."""
+    facts = digest(shift, incident["robot_ids"])
+    prompt = build_prompt(incident, facts, codebase.source_text(deployed))
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "analyst_prompt.txt").write_text(prompt, encoding="utf-8")
+    with tempfile.TemporaryDirectory(prefix="analyst-") as empty:
+        folder = Path(empty)
+        schema = folder.parent / f"{folder.name}.schema.json"
+        reply = folder.parent / f"{folder.name}.reply.txt"
+        prompt_file = folder.parent / f"{folder.name}.prompt.md"
+        schema.write_text(json.dumps(SCHEMA), encoding="utf-8")
+        prompt_file.write_text(prompt, encoding="utf-8")  # too long for one argument
+        args = [
+            "--prompt", f"@{prompt_file}",
+            "--cd", str(folder),
+            "--mode", "ask",
+            "--deny-tool", "*",
+            "--max-model-requests", "1",
+            "--prompt-permission-mode", "fail-on-ask",
+            "--timeout", str(TIMEOUT_S),
+            "--format", "result-json",
+            "--output-schema", f"@{schema}",
+            "--output-last-message", str(reply),
+            "--ephemeral",
+            "--no-memory-auto-save",
+            "--no-subagents",
+        ]  # fmt: skip
+        run = run_tirion(args, folder, TIMEOUT_S, runner)
+        text = reply.read_text(encoding="utf-8") if reply.exists() else ""
+        for leftover in (schema, reply, prompt_file):
+            leftover.unlink(missing_ok=True)
+    (out_dir / "analyst_result.json").write_text(
+        json.dumps(run.result, indent=2) + "\n", encoding="utf-8"
+    )
+    if run.exit_code != 0:
+        raise RuntimeError(
+            f"analyst run failed with exit code {run.exit_code}: {run.stderr[-300:]}"
+        )
+    analysis = validate(json.loads(text), deployed)
+    analysis["meta"] = {
+        "seconds": round(run.seconds, 1),
+        "attempts": run.attempts,
+        "usage": usage(run.result),
+    }
+    return analysis, run
