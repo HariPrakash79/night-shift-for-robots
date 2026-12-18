@@ -125,6 +125,29 @@ which numbers are off and by how much, and minutes lost.
 - Limits come from healthy shifts only: each day is scored against the others and the limit is
   1.2 times the worst healthy score.
 
+## Fixing one incident
+
+```bash
+python -m crew.run_one data/incidents/incident_07.parquet
+```
+
+Watcher, then Analyst (one model request), then up to two rounds of Fixer and Checker. Each
+step saves its output in `runs/<incident>/` and a rerun skips steps whose inputs are unchanged.
+It prints seconds per step and the model cost reported by `tirion`.
+
+- **Analyst** (`crew/analyst.py`): gets the Watcher report, a plain-text digest of the
+  telemetry and the deployed `robot_code/` in one prompt. It runs with every tool denied, from
+  an empty folder, and its answer must match a JSON schema.
+- **Fixer** (`crew/fixer.py`): works in `~/night-shift-work/<incident>/attempt_N/`, outside the
+  repository, in a copy of `robot_code/` (taken with `git archive`, so no `.git`) plus
+  `simulator/interface.py`. Any change outside `robot_code/` voids the attempt.
+- **Checker** (`crew/checker.py`, no model): the fix must remove at least 80% of the failed
+  shift's excess minutes lost (beyond each robot's healthy usual), be no worse on 300 unseen
+  one-zone, 10-minute scenarios, pass the existing tests and change nothing outside
+  `robot_code/`. `verdict.json` holds every number.
+- Replays need a spec (seed, zone, conditions) kept outside the repository, in
+  `~/night-shift-replay/<incident>.json`.
+
 ## Replaying 300 scenarios
 
 A scenario is a fresh short run fully defined by `SimConfig(seed, ticks, wear)`, so
