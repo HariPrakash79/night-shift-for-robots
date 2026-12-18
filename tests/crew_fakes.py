@@ -63,7 +63,7 @@ def fake_tirion(
 
     def runner(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
         runner.calls.append(cmd)  # type: ignore[attr-defined]
-        analyst = "--output-schema" in cmd
+        analyst = "--output-last-message" in cmd
         if analyst and reply is not None:
             target = Path(cmd[cmd.index("--output-last-message") + 1])
             target.write_text(json.dumps(reply), encoding="utf-8")

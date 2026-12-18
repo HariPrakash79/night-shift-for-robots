@@ -16,7 +16,7 @@ from crew.tirion_cli import CliRun, Runner, run_tirion, usage
 
 CAUSES = ("code_bug", "worn_part", "false_alarm")
 TIMEOUT_S = 300
-PROMPT_VERSION = 1
+PROMPT_VERSION = 2
 
 SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -62,17 +62,27 @@ Causes:
   ordinary conditions such as demand or a blocked aisle. Set file and function to null.
 
 Evidence must quote numbers from the facts below. Confidence is between 0 and 1.
-Reply with one JSON object that matches the required schema and nothing else.
+Reply with one JSON object and nothing else, shaped like this schema:
+{schema}
 """
 
 
 def build_prompt(incident: dict[str, Any], facts: dict[str, Any], code: str) -> str:
     """The single prompt, as plain text."""
+    instructions = INSTRUCTIONS.replace("{schema}", json.dumps(SCHEMA, indent=1))
     return (
-        f"{INSTRUCTIONS}\n## Watcher report (incident.json)\n{json.dumps(incident, indent=1)}\n\n"
+        f"{instructions}\n## Watcher report (incident.json)\n{json.dumps(incident, indent=1)}\n\n"
         f"## Telemetry digest\n{json.dumps(facts, indent=1)}\n\n"
         f"## Deployed robot_code\n{code}\n"
     )
+
+
+def parse_reply(text: str) -> Any:
+    """The JSON object in a reply, allowing for a Markdown code fence around it."""
+    start, end = text.find("{"), text.rfind("}")
+    if start < 0 or end < start:
+        raise ValueError("the analyst reply holds no JSON object")
+    return json.loads(text[start : end + 1])
 
 
 def validate(analysis: Any, root: Path) -> dict[str, Any]:
@@ -112,10 +122,8 @@ def analyse(
     (out_dir / "analyst_prompt.txt").write_text(prompt, encoding="utf-8")
     with tempfile.TemporaryDirectory(prefix="analyst-") as empty:
         folder = Path(empty)
-        schema = folder.parent / f"{folder.name}.schema.json"
         reply = folder.parent / f"{folder.name}.reply.txt"
         prompt_file = folder.parent / f"{folder.name}.prompt.md"
-        schema.write_text(json.dumps(SCHEMA), encoding="utf-8")
         prompt_file.write_text(prompt, encoding="utf-8")  # too long for one argument
         args = [
             "--prompt", f"@{prompt_file}",
@@ -126,7 +134,6 @@ def analyse(
             "--prompt-permission-mode", "fail-on-ask",
             "--timeout", str(TIMEOUT_S),
             "--format", "result-json",
-            "--output-schema", f"@{schema}",
             "--output-last-message", str(reply),
             "--ephemeral",
             "--no-memory-auto-save",
@@ -134,7 +141,7 @@ def analyse(
         ]  # fmt: skip
         run = run_tirion(args, folder, TIMEOUT_S, runner)
         text = reply.read_text(encoding="utf-8") if reply.exists() else ""
-        for leftover in (schema, reply, prompt_file):
+        for leftover in (reply, prompt_file):
             leftover.unlink(missing_ok=True)
     (out_dir / "analyst_result.json").write_text(
         json.dumps(run.result, indent=2) + "\n", encoding="utf-8"
@@ -143,7 +150,7 @@ def analyse(
         raise RuntimeError(
             f"analyst run failed with exit code {run.exit_code}: {run.stderr[-300:]}"
         )
-    analysis = validate(json.loads(text), deployed)
+    analysis = validate(parse_reply(text), deployed)
     analysis["meta"] = {
         "seconds": round(run.seconds, 1),
         "attempts": run.attempts,

@@ -71,7 +71,7 @@ def test_the_analyst_makes_one_toolless_request_from_an_empty_folder(
     runner = fake_tirion(CODE_BUG)
     analysis, run = analyst.analyse(INCIDENT, shift, deployed, tmp_path, runner)
     command = runner.calls[0]  # type: ignore[attr-defined]
-    for flag in ("--deny-tool", "--max-model-requests", "--ephemeral", "--output-schema"):
+    for flag in ("--deny-tool", "--max-model-requests", "--ephemeral", "--output-last-message"):
         assert flag in command
     assert command[command.index("--max-model-requests") + 1] == "1"
     assert analysis["meta"]["usage"]["cost_usd"] == 0.01 and run.attempts == 1
@@ -86,8 +86,10 @@ def test_a_failed_or_empty_analyst_run_is_an_error(
 ) -> None:
     with pytest.raises(RuntimeError, match="exit code 3"):
         analyst.analyse(INCIDENT, shift, deployed, tmp_path, lambda cmd, **kw: _exit(cmd, 3))
-    with pytest.raises(json.JSONDecodeError):
+    with pytest.raises(ValueError, match="no JSON object"):
         analyst.analyse(INCIDENT, shift, deployed, tmp_path, fake_tirion(None))
+    fenced = "```json\n" + json.dumps(CODE_BUG) + "\n```"
+    assert analyst.parse_reply(fenced) == CODE_BUG
 
 
 def _exit(cmd: list[str], code: int) -> Any:
