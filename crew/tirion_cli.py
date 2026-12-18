@@ -93,6 +93,9 @@ def usage(result: dict[str, Any] | None) -> dict[str, Any]:
                 found[path] = node
 
     walk(result, "")
+    micros = found.get("usage.turn.estimated_usd_micros")
+    if micros is not None:  # tirion's own estimate, in millionths of a dollar
+        return {"cost_usd": micros / 1_000_000, "cost_is_estimate": True, "reported": found}
     costs = sorted((p for p in found if "cost" in p.lower() or "usd" in p.lower()), key=_depth)
     return {"cost_usd": found[costs[0]] if costs else None, "reported": found}
 
