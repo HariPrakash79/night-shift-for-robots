@@ -12,20 +12,27 @@ from simulator import runlog
 from simulator.config import ROBOT_COUNT, SHIFT_HOURS, SimConfig, hours_to_ticks, parse_wear
 from simulator.parallel import run_zones
 from simulator.progress import StalledRunError
-from simulator.telemetry import digest, write_parquet
+from simulator.telemetry import DEFAULT_LOG_EVERY, digest, write_parquet
 
 
 def run_to_file(
-    config: SimConfig, out: Path, log: Path, progress: TextIO | None = None
+    config: SimConfig,
+    out: Path,
+    log: Path,
+    progress: TextIO | None = None,
+    log_every: int = DEFAULT_LOG_EVERY,
 ) -> dict[str, object]:
     """Simulate, write Parquet, log and return the record."""
     started = time.perf_counter()  # measurement only; never an input to the simulation
     result = run_zones(config, make_controller, out=progress)
-    write_parquet(result, out)
+    rows = write_parquet(result, out, log_every)
     record: dict[str, object] = {
         "out": str(out),
         "seed": config.seed,
         "ticks": config.ticks,
+        "log_every": log_every,
+        "rows": rows,
+        "bytes": out.stat().st_size,
         "tasks_released": result.tasks_released,
         "tasks_done": result.tasks_done,
         "digest": digest(result),
@@ -51,6 +58,13 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     parser.add_argument("--log", type=Path, default=runlog.RUN_LOG)
     parser.add_argument("--robots", type=int, default=ROBOT_COUNT)
+    parser.add_argument(
+        "--log-every",
+        type=int,
+        default=DEFAULT_LOG_EVERY,
+        help="write one telemetry row per robot every N seconds; errors and state changes "
+        "are always written",
+    )
     args = parser.parse_args(argv)
     config = SimConfig(
         args.seed,
@@ -59,12 +73,14 @@ def main(argv: Sequence[str] | None = None) -> None:
         robot_count=args.robots,
     )
     try:
-        record = run_to_file(config, args.out, args.log, progress=sys.stderr)
+        record = run_to_file(
+            config, args.out, args.log, progress=sys.stderr, log_every=args.log_every
+        )
     except StalledRunError as error:
         sys.exit(f"\nstopped: {error}")
     print(
         f"wrote {record['out']}: {record['tasks_done']}/{record['tasks_released']} tasks done "
-        f"in {record['elapsed_s']} s"
+        f"in {record['elapsed_s']} s, {record['rows']} rows, {record['bytes']} bytes"
     )
 
 

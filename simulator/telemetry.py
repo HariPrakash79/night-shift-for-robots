@@ -15,8 +15,30 @@ ERROR_NAMES = pa.array([error.name for error in Error])
 SENSOR_COLUMNS = ("speed", "battery_pct", "motor_current", "motor_temp")
 
 
-def to_table(result: SimResult) -> pa.Table:
-    """Build telemetry ordered by time, then robot_id."""
+DEFAULT_LOG_EVERY = 5
+
+
+def keep_mask(result: SimResult, log_every: int) -> np.ndarray:
+    """Which (tick, robot) rows to write: every Nth second, plus every error and state change."""
+    if log_every < 1:
+        raise ValueError("log_every must be at least 1 second")
+    ticks = result.columns["x"].shape[0]
+    state, error = result.columns["task_state"], result.columns["error_code"]
+    keep = error != 0
+    keep[1:] |= state[1:] != state[:-1]
+    keep |= (np.arange(ticks) % log_every == 0)[:, None]
+    return keep
+
+
+def to_table(result: SimResult, log_every: int = 1) -> pa.Table:
+    """Build telemetry ordered by time, then robot_id; ``log_every`` samples quiet seconds."""
+    table = _full_table(result)
+    if log_every == 1:
+        return table
+    return table.filter(pa.array(keep_mask(result, log_every).ravel()))
+
+
+def _full_table(result: SimResult) -> pa.Table:
     ticks, robot_count = result.columns["x"].shape
     flat = {name: values.ravel() for name, values in result.columns.items()}
     task_id = flat["task_id"].astype(np.int32)
@@ -40,10 +62,12 @@ def to_table(result: SimResult) -> pa.Table:
     return pa.table(data)
 
 
-def write_parquet(result: SimResult, path: Path) -> None:
-    """Write telemetry, creating parent directories."""
+def write_parquet(result: SimResult, path: Path, log_every: int = 1) -> int:
+    """Write telemetry, creating parent directories; return the number of rows written."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    pq.write_table(to_table(result), path, compression="zstd")
+    table = to_table(result, log_every)
+    pq.write_table(table, path, compression="zstd")
+    return table.num_rows
 
 
 def digest(result: SimResult) -> str:

@@ -31,7 +31,20 @@ COLUMNS = [
 def test_run_writes_telemetry_and_log_without_wear(tmp_path: Path, capsys) -> None:
     out, log = tmp_path / "shift.parquet", tmp_path / "runs.jsonl"
     run.main(
-        ["--seed", "1", "--hours", "0.1", "--out", str(out), "--log", str(log), "--wear", "2:motor"]
+        [
+            "--seed",
+            "1",
+            "--hours",
+            "0.1",
+            "--out",
+            str(out),
+            "--log",
+            str(log),
+            "--wear",
+            "2:motor",
+            "--log-every",
+            "1",
+        ]
     )
     table = pq.read_table(out)
     assert table.column_names == COLUMNS
@@ -46,7 +59,7 @@ def test_run_supports_a_small_explicit_fleet(tmp_path: Path) -> None:
     log = str(tmp_path / "log.jsonl")
     run.main(["--seed", "1", "--hours", "0.1", "--out", str(out), "--robots", "20", "--log", log])
     table = pq.read_table(out)
-    assert table.num_rows == 360 * 20
+    assert 360 * 20 // 5 <= table.num_rows < 360 * 20  # sampled every 5 s plus events
 
 
 def test_summary_reports_each_robot(tmp_path: Path, capsys) -> None:
