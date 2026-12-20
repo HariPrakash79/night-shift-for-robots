@@ -49,6 +49,8 @@ def test_usage_finds_cost_and_tokens_wherever_they_are() -> None:
     found = usage({"run": {"total_cost_usd": 0.5, "tokens": {"in": 3}}, "ok": True})
     assert found["cost_usd"] == 0.5 and found["reported"]["run.tokens.in"] == 3
     assert usage(None)["cost_usd"] is None
+    session = usage({"usage": {"session": {"estimated_usd_micros": 555015}}})
+    assert session["cost_usd"] == pytest.approx(0.555015)
     real = usage({"usage": {"turn": {"estimated_usd_micros": 258070, "input_tokens": 5}}})
     assert real["cost_usd"] == pytest.approx(0.25807) and real["cost_is_estimate"]
     runs = [{"cost_usd": 0.25}, {"cost_usd": None}, {"cost_usd": 0.5}]
