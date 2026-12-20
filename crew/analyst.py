@@ -16,7 +16,7 @@ from crew.tirion_cli import CliRun, Runner, run_tirion, usage
 
 CAUSES = ("code_bug", "worn_part", "false_alarm")
 TIMEOUT_S = 300
-PROMPT_VERSION = 3
+PROMPT_VERSION = 4
 
 SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -100,7 +100,14 @@ Reply with one JSON object and nothing else, shaped like this schema:
 - error_code: E_INVALID_MOVE (the floor refused a move into a shelf, closed cell or
   occupied cell), E_STUCK (blocked for 30 s), E_OVERHEAT (stopped until cool),
   E_BATTERY_EMPTY (emergency recharge), E_DOCK_STALL (docking makes no progress),
-  E_BUMP (the bumper tripped: the robot hit something and stops for 60 s).
+  E_BUMP (the bumper tripped and the robot stops for 60 s). The simulator raises it in two
+  ways: a robot that is driving on a command it is still executing, but that its controller
+  did not just renew, runs into a shelf, a closed cell or another robot; or a robot backing
+  out of a drop dock swings the wrong way. An ordinary decision from the controller is
+  never allowed to drive into an obstacle: the simulator refuses it as E_INVALID_MOVE or
+  simply blocks it.
+- what_precedes_each_error in the digest gives the state in the row before each error and
+  how long the robot had been driving straight (same heading, moving every second).
 - x is global across five zones of 32 cells; y is the row; heading is 0 north, 1 east,
   2 south, 3 west. Robots 0-19 are zone 0, 20-39 zone 1, and so on; zones are independent.
 - speed is 1 when the robot moved that second. Sensors carry noise and about 1% dropouts.

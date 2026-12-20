@@ -8,6 +8,7 @@ that were not flagged.
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
 
@@ -28,6 +29,41 @@ MAX_ROBOTS = 12
 LEAD_IN_ROWS = 8
 LEAD_IN_EPISODES = 2
 CONTEXT_ROBOTS = 6
+REFERENCE_ROBOTS = 10
+
+
+def _run_lengths(robot: pd.DataFrame) -> np.ndarray:
+    """For each row, seconds the robot has just been moving without changing heading.
+
+    Needs one row per second; where rows are sampled the count restarts at every gap.
+    """
+    t = robot["time"].to_numpy()
+    x, y = robot["x"].to_numpy(), robot["y"].to_numpy()
+    heading = robot["heading"].to_numpy()
+    lengths = np.zeros(len(robot), dtype=int)
+    for i in range(1, len(robot)):
+        moved = t[i] - t[i - 1] == 1 and (x[i] != x[i - 1] or y[i] != y[i - 1])
+        if moved:
+            same = heading[i] == heading[i - 1]
+            lengths[i] = lengths[i - 1] + 1 if same else 1
+    return lengths
+
+
+def _straight_stops(lengths: np.ndarray) -> np.ndarray:
+    """Length of every straight drive, taken where it ended."""
+    ended = np.append(lengths[1:] != lengths[:-1] + 1, True) & (lengths > 0)
+    return lengths[ended]
+
+
+def _spread(values: np.ndarray) -> dict[str, float]:
+    if not len(values):
+        return {}
+    return {
+        "drives": len(values),
+        "median_s": float(np.median(values)),
+        "p99_s": float(np.percentile(values, 99)),
+        "max_s": int(values.max()),
+    }
 
 
 def _episodes(robot: pd.DataFrame) -> list[tuple[int, str, int]]:
@@ -58,6 +94,19 @@ def _error_episodes(robot: pd.DataFrame, step: int) -> dict[str, Any]:
         }
         for code, lengths in by_code.items()
     }
+    lengths = _run_lengths(robot)
+    context: dict[str, dict[str, Any]] = {}
+    for code in by_code:
+        starts = [first for first, c, _ in episodes if c == code]
+        before = [robot.loc[i - 1, "task_state"] for i in starts if i > 0]
+        context[code] = {
+            "state_in_the_row_before": {
+                str(k): int(v) for k, v in pd.Series(before).astype(str).value_counts().items()
+            },
+            "straight_drive_ending_at_the_row_before": _spread(
+                np.array([lengths[i - 1] for i in starts if i > 0 and lengths[i - 1] > 0])
+            ),
+        }
     lead_ins = []
     for first, code, rows in episodes[:LEAD_IN_EPISODES]:
         before = robot.iloc[max(0, first - LEAD_IN_ROWS) : first]
@@ -71,7 +120,11 @@ def _error_episodes(robot: pd.DataFrame, step: int) -> dict[str, Any]:
                 "row_after_error_ends": [_row(r) for r in after.itertuples()],
             }
         )
-    return {"error_episodes": summary, "lead_in_to_first_errors": lead_ins}
+    return {
+        "error_episodes": summary,
+        "what_precedes_each_error": context,
+        "lead_in_to_first_errors": lead_ins,
+    }
 
 
 def _row(row: Any) -> str:
@@ -148,8 +201,15 @@ def digest(shift: Path, robot_ids: list[int]) -> dict[str, Any]:
                 ),
             }
         )
+    reference = [
+        _straight_stops(_run_lengths(frame[frame["robot_id"] == r]))
+        for r in others.index[:REFERENCE_ROBOTS]
+    ]
     return {
         "seconds_between_rows": step,
+        "straight_drives_of_unflagged_robots": _spread(
+            np.concatenate(reference) if reference else np.array([])
+        ),
         "shift_seconds": int(frame["time"].max()) + step,
         "flagged_robots": robots,
         "median_unflagged_robot_state_seconds": {

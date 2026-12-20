@@ -4,6 +4,7 @@ import json
 import subprocess
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -174,6 +175,26 @@ def test_error_episodes_are_counted_with_the_rows_that_lead_into_them() -> None:
     assert "fault" in first["first_row_with_error"]
     assert second["row_after_error_ends"] == []
     assert evidence._error_episodes(frame.assign(error_code="NONE"), 1)["error_episodes"] == {}
+    before = found["what_precedes_each_error"]["E_BUMP"]
+    assert before["state_in_the_row_before"] == {"to_pick": 2}
+    drives = before["straight_drive_ending_at_the_row_before"]
+    assert (drives["drives"], drives["max_s"], drives["median_s"]) == (2, 19, 14.0)
+
+
+def test_straight_drives_restart_at_a_turn_a_stop_or_a_gap() -> None:
+    frame = pd.DataFrame(
+        {
+            "time": [0, 1, 2, 3, 4, 5, 7, 8],
+            "x": [0, 1, 2, 2, 2, 2, 3, 4],
+            "y": [0, 0, 0, 1, 1, 1, 1, 1],
+            "heading": [1, 1, 1, 2, 2, 2, 1, 1],
+        }
+    )
+    lengths = evidence._run_lengths(frame)
+    assert lengths.tolist() == [0, 1, 2, 1, 0, 0, 0, 1]
+    assert evidence._straight_stops(lengths).tolist() == [2, 1, 1]
+    assert evidence._spread(evidence._straight_stops(lengths))["max_s"] == 2
+    assert evidence._spread(np.array([], dtype=int)) == {}
 
 
 def test_the_evidence_digest_holds_facts_for_flagged_and_other_robots(tmp_path: Path) -> None:
