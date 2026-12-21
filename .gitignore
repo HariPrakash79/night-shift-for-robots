@@ -1,5 +1,9 @@
 /data/
 /runs/incident_*/
+/runs/night_*/incidents/
+/runs/night_*/jobs/
+/runs/night_*/work/
+/runs/night_*/specs/
 .venv/
 __pycache__/
 .pytest_cache/

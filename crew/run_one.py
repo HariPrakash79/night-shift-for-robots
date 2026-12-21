@@ -16,8 +16,9 @@ from pathlib import Path
 from typing import Any
 
 from crew import analyst, checker, codebase, fixer, watcher
+from crew.heavy import heavy
 from crew.profile import PROFILE_PATH, Profile
-from crew.tirion_cli import Runner, total_cost
+from crew.tirion_cli import RETRY_EXIT, Runner, total_cost
 
 WORK_ROOT = Path.home() / "night-shift-work"
 SPEC_DIR = Path.home() / "night-shift-replay"
@@ -124,7 +125,8 @@ class Pipeline:
         key = _key(_file_key(self.shift), _file_key(self.cfg.profile_path))
 
         def work() -> dict[str, Any]:
-            return {"data": watcher.watch(self.shift, self.profile, self.out_dir)}
+            with heavy(self.cfg.work_root):
+                return {"data": watcher.watch(self.shift, self.profile, self.out_dir)}
 
         return self.loop.step("watcher", key, path, work)
 
@@ -133,7 +135,12 @@ class Pipeline:
 
         def work() -> dict[str, Any]:
             analysis, _ = analyst.analyse(
-                incident, self.shift, deployed, self.out_dir, self.cfg.tirion_runner
+                incident,
+                self.shift,
+                deployed,
+                self.out_dir,
+                self.cfg.tirion_runner,
+                guard=heavy(self.cfg.work_root),
             )
             _save(path, analysis)
             return {"data": analysis, "cost_usd": analysis["meta"]["usage"]["cost_usd"]}
@@ -163,15 +170,7 @@ class Pipeline:
             if final["passed"]:
                 break
         _save(self.out_dir / "verdict.json", final)
-        level = final.get("level", "fail")
-        self.summary["level"] = level
-        self.summary["needs_human"] = bool(final.get("needs_human"))
-        self.summary["unexplained"] = final.get("unexplained")
-        self.summary["outcome"] = {
-            "pass": "fix accepted",
-            "partial": "fix accepted (partial: unexplained excess, flagged for a human)",
-        }.get(level, "no fix accepted")
-        self.summary["verdict"] = final.get("checks", final.get("reason"))
+        record_outcome(self.summary, final)
 
     def _attempt(
         self,
@@ -224,19 +223,20 @@ class Pipeline:
         check_key = _key(fix_key, patch, _file_key(spec_path), checker.settings_hash())
 
         def check() -> dict[str, Any]:
-            verdict = checker.check(
-                number,
-                work / f"attempt_{number}",
-                deployed=deployed,
-                incident=incident,
-                spec_path=spec_path,
-                profile=self.profile,
-                work=work,
-                ref=self.cfg.ref,
-                job=self.cfg.job,
-                tests=self.cfg.tests,
-                scenarios=self.cfg.scenarios,
-            )
+            with heavy(self.cfg.work_root):  # replays need about 1 GB each
+                verdict = checker.check(
+                    number,
+                    work / f"attempt_{number}",
+                    deployed=deployed,
+                    incident=incident,
+                    spec_path=spec_path,
+                    profile=self.profile,
+                    work=work,
+                    ref=self.cfg.ref,
+                    job=self.cfg.job,
+                    tests=self.cfg.tests,
+                    scenarios=self.cfg.scenarios,
+                )
             _save(verdict_path, verdict)
             return {"data": verdict}
 
@@ -255,7 +255,22 @@ def run(shift: Path, settings: Settings | None = None) -> dict[str, Any]:
     return Pipeline(shift, settings or Settings()).run()
 
 
+def record_outcome(summary: dict[str, Any], final: dict[str, Any]) -> None:
+    """Copy the last attempt's verdict into a run summary."""
+    level = final.get("level", "fail")
+    summary["level"] = level
+    summary["needs_human"] = bool(final.get("needs_human"))
+    summary["unexplained"] = final.get("unexplained")
+    summary["outcome"] = {
+        "pass": "fix accepted",
+        "partial": "fix accepted (partial: unexplained excess, flagged for a human)",
+    }.get(level, "no fix accepted")
+    summary["verdict"] = final.get("checks", final.get("reason"))
+
+
 def _why_unusable(meta: dict[str, Any]) -> str:
+    if meta["exit_code"] == RETRY_EXIT:
+        return "not attempted: provider down (exit 75 after a retry)"
     if meta["exit_code"] != 0:
         return f"fixer exited with {meta['exit_code']}"
     if meta["outside_changes"]:

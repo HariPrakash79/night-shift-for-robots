@@ -1,0 +1,466 @@
+"""The night runner: shifts arrive on a schedule, the Watcher scans each, flagged ones are fixed.
+
+    python -m crew.night --hours 6 --interval-min 30 --budget 20
+
+A shift file "arrives" every interval (it is linked into an inbox). The Watcher scans it. A
+flagged shift joins a queue, ordered by the minutes lost above usual (worst first), and at most
+two Omega workflows run at once. Spending is read from the saved step costs: when it reaches the
+cap, new model work stops. Everything the runner does goes into a timestamped, hash-chained log.
+"""
+
+import argparse
+import hashlib
+import heapq
+import json
+import math
+import os
+import subprocess
+import sys
+import time
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
+from pathlib import Path
+from typing import Any, Protocol
+
+from crew import checker, codebase
+from crew.profile import PROFILE_PATH
+from crew.staged import NOT_ATTEMPTED, STOP_FLAG_ENV
+
+WORKFLOW = codebase.REPO / "crew" / "omega" / "incident_workflow.mjs"
+FAKE_TIRION = codebase.REPO / "crew" / "fake_tirion.py"
+OMEGA_CORE = Path.home() / "omega-examples" / "packages" / "core" / "dist" / "index.js"
+RESERVE_USD = 2.5  # the most one incident has cost so far is about $2.1
+MAX_RESTARTS = 2
+STOP_FLAG = "STOP_MODEL_CALLS"
+DRY_RUN_FAKE_TIRION = {
+    "FAKE_TIRION_SLEEP": "4",
+    "FAKE_TIRION_CAUSES": "code_bug,code_bug,worn_part,false_alarm",
+    "FAKE_TIRION_DOWN_SOURCES": "incident_03",
+}
+
+
+@dataclass(frozen=True)
+class Arrival:
+    """A shift file that turns up at ``at_s`` seconds into the night."""
+
+    name: str
+    path: Path
+    kind: str  # "incident" or "healthy"
+    at_s: float
+
+
+@dataclass(frozen=True)
+class NightConfig:
+    """Everything that shapes one night."""
+
+    out: Path
+    work_root: Path
+    spec_dir: Path
+    profile: Path
+    hours: float = 6.0
+    interval_s: float = 1800.0
+    budget_usd: float = 20.0
+    max_parallel: int = 2
+    poll_s: float = 5.0
+    code_ref: str = codebase.CODE_REF
+    dry_run: bool = False
+    tirion_bin: str | None = None
+
+    @property
+    def runs(self) -> Path:
+        """Where each incident's steps are saved."""
+        return self.out / "incidents"
+
+
+def build_schedule(
+    incidents: Sequence[Path], healthy: Sequence[Path], interval_s: float, hours: float
+) -> list[Arrival]:
+    """Two incidents, then a healthy shift, and so on, one arrival per interval."""
+    count = math.ceil(hours * 3600 / interval_s)
+    order: list[tuple[str, Path]] = []
+    i = h = 0
+    while len(order) < count and (i < len(incidents) or h < len(healthy)):
+        for _ in range(2):
+            if i < len(incidents) and len(order) < count:
+                order.append(("incident", incidents[i]))
+                i += 1
+        if h < len(healthy) and len(order) < count:
+            order.append(("healthy", healthy[h]))
+            h += 1
+    return [Arrival(path.stem, path, kind, n * interval_s) for n, (kind, path) in enumerate(order)]
+
+
+def _digest(line: str) -> str:
+    return hashlib.sha256(line.encode("utf-8")).hexdigest()[:16]
+
+
+class NightLog:
+    """An append-only JSON-lines log. Each record carries the hash of the line before it."""
+
+    def __init__(self, path: Path, clock: Callable[[], datetime] | None = None) -> None:
+        self.path = path
+        self.clock = clock or (lambda: datetime.now(UTC))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+        self.last = _digest(lines[-1]) if lines else "genesis"
+        self.count = len(lines)
+
+    def event(self, name: str, **data: Any) -> None:
+        """Append one record."""
+        record = {"t": self.clock().isoformat(timespec="seconds"), "seq": self.count}
+        record |= {"event": name, **data, "prev": self.last}
+        line = json.dumps(record, sort_keys=True)
+        with self.path.open("a", encoding="utf-8") as handle:
+            handle.write(line + "\n")
+        self.last, self.count = _digest(line), self.count + 1
+
+
+def verify_log(path: Path) -> tuple[bool, int]:
+    """True if every record's ``prev`` is the hash of the line before it."""
+    last, lines = "genesis", path.read_text(encoding="utf-8").splitlines()
+    for line in lines:
+        if json.loads(line)["prev"] != last:
+            return False, len(lines)
+        last = _digest(line)
+    return True, len(lines)
+
+
+def _cost_in(path: Path, keys: tuple[str, ...]) -> float:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    for key in keys:
+        data = data.get(key, {})
+    return float(data.get("cost_usd") or 0.0)
+
+
+def spend(runs: Path) -> float:
+    """Model cost so far, from the costs each finished step saved."""
+    total = sum(_cost_in(p, ("meta", "usage")) for p in runs.glob("*/analysis.json"))
+    total += sum(_cost_in(p, ("usage",)) for p in runs.glob("*/fix_*_meta.json"))
+    return round(total, 6)
+
+
+class Job(Protocol):
+    """A running command."""
+
+    def poll(self) -> int | None:
+        """Exit code, or None while it runs."""
+
+    def output(self) -> str:
+        """What it printed so far."""
+
+    def error(self) -> str:
+        """The end of what it wrote to stderr."""
+
+
+class ProcJob:
+    """A subprocess whose output goes to files, so a full pipe can never block it."""
+
+    def __init__(self, command: list[str], env: dict[str, str], cwd: Path, stem: Path) -> None:
+        stem.parent.mkdir(parents=True, exist_ok=True)
+        self._out, self._err = stem.with_suffix(".out"), stem.with_suffix(".err")
+        with self._out.open("w") as out, self._err.open("w") as err:
+            self._proc = subprocess.Popen(
+                command, cwd=cwd, env=env, stdout=out, stderr=err, start_new_session=True
+            )
+
+    def poll(self) -> int | None:
+        """Exit code, or None while it runs."""
+        return self._proc.poll()
+
+    def output(self) -> str:
+        """What it printed."""
+        return self._out.read_text(encoding="utf-8")
+
+    def error(self) -> str:
+        """The last 400 characters of stderr."""
+        return self._err.read_text(encoding="utf-8")[-400:]
+
+
+class Launcher:
+    """Starts the Watcher scan and the Omega workflow for a shift."""
+
+    def __init__(self, cfg: NightConfig) -> None:
+        self.cfg = cfg
+        common = [
+            "--runs", str(cfg.runs), "--work-root", str(cfg.work_root),
+            "--spec-dir", str(cfg.spec_dir), "--profile", str(cfg.profile),
+            "--code-ref", cfg.code_ref,
+        ]  # fmt: skip
+        self.common = [*common, "--dry-run"] if cfg.dry_run else common
+        self.env = {
+            **os.environ,
+            "PYTHON_BIN": sys.executable,
+            "CREW_STAGED_ARGS": json.dumps(self.common),
+            STOP_FLAG_ENV: str(cfg.out / STOP_FLAG),
+            "OMEGA_CORE": str(OMEGA_CORE),
+        }
+        if cfg.tirion_bin:
+            self.env["TIRION_BIN"] = cfg.tirion_bin
+        if cfg.dry_run:  # what the rehearsal's fake tirion does; kept out of os.environ
+            for name, value in DRY_RUN_FAKE_TIRION.items():
+                self.env.setdefault(name, value)
+
+    def _stem(self, arrival: Arrival, what: str) -> Path:
+        return self.cfg.out / "jobs" / f"{arrival.name}.{what}"
+
+    def scan(self, arrival: Arrival) -> Job:
+        """``python -m crew.staged watch``."""
+        command = [sys.executable, "-B", "-m", "crew.staged", "watch", str(arrival.path)]
+        return ProcJob(
+            [*command, *self.common], self.env, codebase.REPO, self._stem(arrival, "scan")
+        )
+
+    def workflow(self, arrival: Arrival) -> Job:
+        """The Omega workflow; a restart resumes from its saved checkpoint."""
+        command = ["node", str(WORKFLOW), str(arrival.path), str(self.cfg.runs / arrival.name)]
+        return ProcJob(command, self.env, codebase.REPO, self._stem(arrival, "workflow"))
+
+
+def _mark_not_attempted(cfg: NightConfig, name: str, reason: str) -> None:
+    out = cfg.runs / name
+    out.mkdir(parents=True, exist_ok=True)
+    (out / NOT_ATTEMPTED).write_text(json.dumps({"reason": reason, "step": "queue"}) + "\n")
+
+
+class Night:
+    """The state of one night, advanced by ``tick``."""
+
+    def __init__(self, cfg: NightConfig, launcher: Any, arrivals: list[Arrival], log: NightLog):
+        self.cfg, self.launcher, self.log = cfg, launcher, log
+        self.pending = list(arrivals)
+        self.by_name = {a.name: a for a in arrivals}
+        self.results: dict[str, dict[str, Any]] = {
+            a.name: {"kind": a.kind, "arrived_s": a.at_s, "status": "waiting"} for a in arrivals
+        }
+        self.scans: dict[str, Job] = {}
+        self.queue: list[tuple[float, int, str]] = []
+        self.running: dict[str, Job] = {}
+        self.restarts: dict[str, int] = {}
+        self.stopped = False
+        self._seq = 0
+
+    @property
+    def busy(self) -> bool:
+        """True while anything is left to do."""
+        return bool(self.pending or self.scans or self.queue or self.running)
+
+    def tick(self, now_s: float) -> None:
+        """Do whatever is due at ``now_s`` seconds into the night."""
+        self._arrivals(now_s)
+        self._scans()
+        spent = spend(self.cfg.runs)
+        if not self.stopped and spent >= self.cfg.budget_usd:
+            self.stopped = True
+            (self.cfg.out / STOP_FLAG).write_text("budget reached\n")
+            self.log.event("budget_reached", spent_usd=spent, cap_usd=self.cfg.budget_usd)
+        self._dispatch(spent, out_of_time=now_s >= self.cfg.hours * 3600)
+        self._finished()
+
+    def _arrivals(self, now_s: float) -> None:
+        while self.pending and self.pending[0].at_s <= now_s:
+            arrival = self.pending.pop(0)
+            self.log.event(
+                "arrived", incident=arrival.name, kind=arrival.kind, file=str(arrival.path)
+            )
+            self.scans[arrival.name] = self.launcher.scan(arrival)
+            self.results[arrival.name]["status"] = "scanning"
+
+    def _scans(self) -> None:
+        for name, job in list(self.scans.items()):
+            code = job.poll()
+            if code is None:
+                continue
+            del self.scans[name]
+            if code != 0:
+                self.results[name].update(status="scan failed", error=job.error())
+                self.log.event("scan_failed", incident=name, exit_code=code, error=job.error())
+                continue
+            report = json.loads(job.output().strip().splitlines()[-1])
+            self.results[name]["flagged"] = report["flagged"]
+            if not report["flagged"]:
+                self.results[name]["status"] = "clean"
+                self.log.event("clean", incident=name)
+                continue
+            lost = float(report.get("fleet_minutes_lost_above_usual") or 0.0)
+            heapq.heappush(self.queue, (-lost, self._seq, name))
+            self._seq += 1
+            self.results[name].update(status="queued", minutes_lost_above_usual=lost)
+            self.log.event("flagged", incident=name, minutes_lost_above_usual=lost)
+
+    def _dispatch(self, spent: float, *, out_of_time: bool) -> None:
+        while self.queue and len(self.running) < self.cfg.max_parallel:
+            affordable = spent + RESERVE_USD * (len(self.running) + 1) <= self.cfg.budget_usd
+            if out_of_time:
+                self._give_up("out of time")
+            elif self.stopped or (not affordable and not self.running):
+                self._give_up("budget")
+            elif not affordable:
+                return  # wait for a running workflow to finish and show its real cost
+            else:
+                _, _, name = heapq.heappop(self.queue)
+                self.running[name] = self.launcher.workflow(self.by_name[name])
+                self.results[name]["status"] = "running"
+                self.log.event("workflow_started", incident=name, spent_usd=spent)
+        if self.queue and (out_of_time or self.stopped):
+            self._give_up("out of time" if out_of_time else "budget")
+
+    def _give_up(self, reason: str) -> None:
+        while self.queue:
+            _, _, name = heapq.heappop(self.queue)
+            _mark_not_attempted(self.cfg, name, reason)
+            self.results[name]["status"] = f"not attempted: {reason}"
+            self.log.event("not_attempted", incident=name, reason=reason)
+
+    def _finished(self) -> None:
+        for name, job in list(self.running.items()):
+            code = job.poll()
+            if code is None:
+                continue
+            del self.running[name]
+            if code == 0:
+                summary = json.loads((self.cfg.runs / name / "summary.json").read_text("utf-8"))
+                self.results[name].update(
+                    status=summary["outcome"],
+                    cause=summary.get("cause"),
+                    needs_human=summary.get("needs_human", False),
+                    model_cost_usd=summary["model_cost_usd"],
+                    seconds=summary["total_seconds"],
+                )
+                self.log.event("workflow_finished", incident=name, outcome=summary["outcome"])
+            elif self.restarts.get(name, 0) < MAX_RESTARTS:
+                self.restarts[name] = self.restarts.get(name, 0) + 1
+                self.log.event("workflow_crashed_restarting", incident=name, error=job.error())
+                self.running[name] = self.launcher.workflow(self.by_name[name])
+            else:
+                self.results[name]["status"] = "workflow failed"
+                self.log.event("workflow_failed", incident=name, error=job.error())
+
+
+def run_night(
+    cfg: NightConfig,
+    launcher: Any,
+    arrivals: list[Arrival],
+    log: NightLog,
+    *,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+) -> dict[str, dict[str, Any]]:
+    """Run until every arrival has been dealt with; return the result of each."""
+    started = clock()
+    (cfg.out / STOP_FLAG).unlink(missing_ok=True)
+    log.event(
+        "night_started", arrivals=len(arrivals), hours=cfg.hours, budget_usd=cfg.budget_usd,
+        max_parallel=cfg.max_parallel, dry_run=cfg.dry_run, argv=sys.argv, pid=os.getpid(),
+        stdin_is_tty=sys.stdin.isatty(),
+    )  # fmt: skip
+    night = Night(cfg, launcher, arrivals, log)
+    while night.busy:
+        night.tick(clock() - started)
+        sleep(cfg.poll_s)
+    log.event("night_finished", spent_usd=spend(cfg.runs), elapsed_s=round(clock() - started))
+    return night.results
+
+
+def write_summary(cfg: NightConfig, results: dict[str, dict[str, Any]], log_path: Path) -> Path:
+    """The morning summary, in Markdown."""
+    ok, events = verify_log(log_path)
+    flagged = [n for n, r in results.items() if r.get("flagged")]
+    fixed = [n for n in flagged if str(results[n]["status"]).startswith("fix accepted")]
+    human = [n for n in flagged if results[n].get("needs_human")]
+    skipped = [n for n in flagged if str(results[n]["status"]).startswith("not attempted")]
+    rows = [
+        f"| {n} | {r['kind']} | {int(r['arrived_s'] // 60)} min | {r.get('flagged', '-')} "
+        f"| {r.get('cause') or '-'} | {r['status']} | {r.get('model_cost_usd') or '-'} |"
+        for n, r in results.items()
+    ]
+    lines = [
+        f"# Night summary {cfg.out.name}",
+        "",
+        f"- Shifts arrived: {len(results)}; flagged: {len(flagged)}; fixes accepted: {len(fixed)}",
+        f"- Flagged for a human (partial fixes): {', '.join(human) or 'none'}",
+        f"- Not attempted: {', '.join(skipped) or 'none'}",
+        f"- Model spend: ${spend(cfg.runs):.2f} of ${cfg.budget_usd:.2f} (tirion's estimate)",
+        f"- Log: {events} events, hash chain {'intact' if ok else 'BROKEN'}; `{log_path.name}`",
+        "",
+        "| Shift | Kind | Arrived | Flagged | Cause | Outcome | Model cost USD |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
+        *rows,
+        "",
+        "The log lists every action the runner took and no input from a person. It is evidence,",
+        "not proof: it cannot show that nobody restarted the machine or edited a file.",
+    ]
+    path = cfg.out / "morning_summary.md"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def preflight(cfg: NightConfig, arrivals: Sequence[Arrival]) -> list[str]:
+    """Reasons the real run could not work; empty when it is ready."""
+    problems = []
+    if not cfg.profile.is_file():
+        problems.append(f"no Watcher profile at {cfg.profile}")
+    if not cfg.dry_run:
+        if not OMEGA_CORE.is_file():
+            problems.append(f"Omega is not built at {OMEGA_CORE}")
+        try:
+            checker.verify_frozen()
+        except RuntimeError as error:
+            problems.append(str(error))
+        problems += [
+            f"no replay spec {cfg.spec_dir / (a.name + '.json')}"
+            for a in arrivals
+            if a.kind == "incident" and not (cfg.spec_dir / f"{a.name}.json").is_file()
+        ]
+    problems += [f"{a.path} is in the holdout set" for a in arrivals if "holdout" in a.path.parts]
+    return problems
+
+
+def _expand(patterns: Sequence[str]) -> list[Path]:
+    return [p for pattern in patterns for p in sorted(Path().glob(pattern))]
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    """Entry point."""
+    parser = argparse.ArgumentParser(description="Run the overnight loop.")
+    parser.add_argument("--hours", type=float, default=6.0)
+    parser.add_argument("--interval-min", type=float, default=30.0)
+    parser.add_argument("--budget", type=float, default=20.0)
+    parser.add_argument("--max-parallel", type=int, default=2)
+    parser.add_argument("--date", default=date.today().isoformat())
+    parser.add_argument("--incidents", nargs="+", default=["data/incidents/*.parquet"])
+    parser.add_argument(
+        "--healthy", nargs="+", default=["data/seeds/*.parquet", "data/baseline/day_0[1-3].parquet"]
+    )
+    parser.add_argument("--profile", type=Path, default=PROFILE_PATH)
+    parser.add_argument("--spec-dir", type=Path, default=Path.home() / "night-shift-replay")
+    parser.add_argument("--dry-run", action="store_true", help="fake tirion, fake replays")
+    args = parser.parse_args(argv)
+    out = codebase.REPO / "runs" / f"night_{args.date}{'_dry' if args.dry_run else ''}"
+    work = out / "work" if args.dry_run else Path.home() / "night-shift-work" / f"night_{args.date}"
+    cfg = NightConfig(
+        out=out,
+        work_root=work,
+        spec_dir=out / "specs" if args.dry_run else args.spec_dir,
+        profile=args.profile,
+        hours=args.hours,
+        interval_s=args.interval_min * 60,
+        budget_usd=args.budget,
+        max_parallel=args.max_parallel,
+        poll_s=2.0 if args.dry_run else 10.0,
+        dry_run=args.dry_run,
+        tirion_bin=str(FAKE_TIRION) if args.dry_run else None,
+    )
+    arrivals = build_schedule(
+        _expand(args.incidents), _expand(args.healthy), cfg.interval_s, cfg.hours
+    )
+    problems = preflight(cfg, arrivals)
+    if problems:
+        sys.exit("not ready:\n  " + "\n  ".join(problems))
+    log = NightLog(out / "log.jsonl")
+    results = run_night(cfg, Launcher(cfg), arrivals, log)
+    print(f"wrote {write_summary(cfg, results, out / 'log.jsonl')}")
+
+
+if __name__ == "__main__":
+    main()

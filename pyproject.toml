@@ -6,6 +6,7 @@ markers = ["needs_git: reads the repository's Git history; skipped in .git-free 
 [tool.coverage.run]
 source = ["simulator", "robot_code", "crew"]
 branch = true
+omit = ["crew/fake_tirion.py"]  # a script that tests run as a subprocess
 
 [tool.ruff]
 line-length = 100

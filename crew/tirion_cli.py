@@ -18,6 +18,10 @@ GRACE_S = 60  # extra time for tirion to write its result after its own --timeou
 Runner = Callable[..., subprocess.CompletedProcess[str]]
 
 
+class ProviderDownError(RuntimeError):
+    """The provider stayed unreachable after the one retry (exit 75 twice)."""
+
+
 @dataclass(frozen=True)
 class CliRun:
     """One finished tirion invocation."""

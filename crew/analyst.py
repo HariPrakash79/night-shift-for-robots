@@ -7,12 +7,13 @@ before it is saved.
 
 import json
 import tempfile
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 from typing import Any
 
 from crew import codebase
 from crew.evidence import digest
-from crew.tirion_cli import CliRun, Runner, run_tirion, usage
+from crew.tirion_cli import RETRY_EXIT, CliRun, ProviderDownError, Runner, run_tirion, usage
 
 CAUSES = ("code_bug", "worn_part", "false_alarm")
 TIMEOUT_S = 300
@@ -164,9 +165,15 @@ def analyse(
     deployed: Path,
     out_dir: Path,
     runner: Runner | None = None,
+    *,
+    guard: AbstractContextManager[None] | None = None,
 ) -> tuple[dict[str, Any], CliRun]:
-    """Run the one model request and return the validated analysis."""
-    facts = digest(shift, incident["robot_ids"])
+    """Run the one model request and return the validated analysis.
+
+    ``guard`` is held while the telemetry is read, which needs a lot of memory.
+    """
+    with guard or nullcontext():
+        facts = digest(shift, incident["robot_ids"])
     prompt = build_prompt(
         incident, facts, codebase.source_text(deployed), codebase.contract_text(deployed)
     )
@@ -198,6 +205,8 @@ def analyse(
     (out_dir / "analyst_result.json").write_text(
         json.dumps(run.result, indent=2) + "\n", encoding="utf-8"
     )
+    if run.exit_code == RETRY_EXIT:
+        raise ProviderDownError(f"provider unreachable after {run.attempts} attempts")
     if run.exit_code != 0:
         raise RuntimeError(
             f"analyst run failed with exit code {run.exit_code}: {run.stderr[-300:]}"

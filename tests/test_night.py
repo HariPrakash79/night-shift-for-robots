@@ -1,0 +1,266 @@
+"""The night runner, driven by fake scans, fake workflows and a fake clock."""
+
+import json
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from crew import codebase, night
+from crew.night import Arrival, NightConfig, NightLog, run_night, spend, verify_log
+
+
+class FakeJob:
+    """A command that finishes after ``polls`` polls and then runs ``on_done``."""
+
+    def __init__(self, polls: int, code: int = 0, output: str = "", done: Callable | None = None):
+        self.left, self.code, self.text, self.done = polls, code, output, done
+
+    def poll(self) -> int | None:
+        if self.left > 0:
+            self.left -= 1
+            return None
+        if self.done:
+            self.done()
+        return self.code
+
+    def output(self) -> str:
+        return self.text
+
+    def error(self) -> str:
+        return "boom"
+
+
+class FakeLauncher:
+    """Scans report what ``flagged`` says; workflows cost ``cost`` dollars each."""
+
+    def __init__(self, cfg: NightConfig, flagged: dict[str, float], cost: float = 1.0) -> None:
+        self.cfg, self.flagged, self.cost = cfg, flagged, cost
+        self.started: list[str] = []
+        self.active: set[str] = set()
+        self.most_at_once = 0
+        self.crashes: dict[str, int] = {}
+
+    def scan(self, arrival: Arrival) -> FakeJob:
+        report = {"flagged": arrival.name in self.flagged}
+        report["fleet_minutes_lost_above_usual"] = self.flagged.get(arrival.name, 0.0)
+        return FakeJob(1, output="noise\n" + json.dumps(report))
+
+    def workflow(self, arrival: Arrival) -> FakeJob:
+        name = arrival.name
+        self.started.append(name)
+        self.active.add(name)
+        self.most_at_once = max(self.most_at_once, len(self.active))
+
+        def finish() -> None:
+            self.active.discard(name)
+            out = self.cfg.runs / name
+            out.mkdir(parents=True, exist_ok=True)
+            meta = {"meta": {"usage": {"cost_usd": self.cost}}}
+            (out / "analysis.json").write_text(json.dumps(meta))
+            summary = {"outcome": "fix accepted", "cause": "code_bug", "model_cost_usd": self.cost}
+            (out / "summary.json").write_text(json.dumps({**summary, "total_seconds": 90.0}))
+
+        if self.crashes.get(name, 0) > 0:
+            self.crashes[name] -= 1
+            return FakeJob(1, code=1, done=lambda: self.active.discard(name))
+        return FakeJob(2, done=finish)
+
+
+def _config(tmp_path: Path, **changes: Any) -> NightConfig:
+    base = {
+        "out": tmp_path / "night", "work_root": tmp_path / "work", "spec_dir": tmp_path / "specs",
+        "profile": tmp_path / "profile.json", "poll_s": 60.0,
+    }  # fmt: skip
+    return NightConfig(**{**base, **changes})
+
+
+def _arrivals(names: str, at_s: float = 0.0) -> list[Arrival]:
+    return [Arrival(n, Path(f"data/{n}.parquet"), "incident", at_s) for n in names.split()]
+
+
+def _night(cfg: NightConfig, launcher: FakeLauncher, arrivals: list[Arrival]) -> dict[str, Any]:
+    clock = {"t": 0.0}
+
+    def sleep(seconds: float) -> None:
+        clock["t"] += seconds
+
+    log = NightLog(cfg.out / "log.jsonl")
+    return run_night(cfg, launcher, arrivals, log, clock=lambda: clock["t"], sleep=sleep)
+
+
+def test_the_schedule_alternates_two_incidents_and_a_healthy_shift() -> None:
+    incidents = [Path(f"i{n}.parquet") for n in range(4)]
+    healthy = [Path(f"h{n}.parquet") for n in range(2)]
+    plan = night.build_schedule(incidents, healthy, 1800, 3)
+    assert [a.name for a in plan] == ["i0", "i1", "h0", "i2", "i3", "h1"]
+    assert [a.at_s for a in plan] == [0, 1800, 3600, 5400, 7200, 9000]
+    assert [a.kind for a in plan][:3] == ["incident", "incident", "healthy"]
+    assert len(night.build_schedule(incidents, [], 1800, 6)) == 4  # the pool runs out first
+    assert len(night.build_schedule(incidents, healthy, 1800, 1)) == 2  # the night ends first
+
+
+def test_the_log_is_chained_and_tampering_is_detected(tmp_path: Path) -> None:
+    path = tmp_path / "log.jsonl"
+    log = NightLog(path)
+    log.event("one", a=1)
+    log.event("two")
+    assert verify_log(path) == (True, 2)
+    NightLog(path).event("three")  # a restarted runner carries on the chain
+    assert verify_log(path) == (True, 3)
+    lines = path.read_text().splitlines()
+    path.write_text("\n".join([lines[0].replace('"a": 1', '"a": 2'), *lines[1:]]) + "\n")
+    assert verify_log(path)[0] is False
+
+
+def test_spend_adds_up_the_saved_costs(tmp_path: Path) -> None:
+    for name, cost in (("a", 0.5), ("b", 0.25)):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "analysis.json").write_text(
+            json.dumps({"meta": {"usage": {"cost_usd": cost}}})
+        )
+    (tmp_path / "a" / "fix_1_meta.json").write_text(json.dumps({"usage": {"cost_usd": 1.0}}))
+    (tmp_path / "b" / "fix_1_meta.json").write_text(json.dumps({"usage": {"cost_usd": None}}))
+    assert spend(tmp_path) == 1.75
+
+
+def test_flagged_shifts_run_two_at_a_time_worst_first(tmp_path: Path) -> None:
+    cfg = _config(tmp_path)
+    flagged = {"a": 10.0, "b": 50.0, "c": 30.0, "d": 20.0, "e": 40.0}
+    launcher = FakeLauncher(cfg, flagged, cost=1.0)
+    results = _night(cfg, launcher, _arrivals("a b c d e quiet"))
+    assert launcher.started == ["b", "e", "c", "d", "a"] and launcher.most_at_once == 2
+    assert results["quiet"]["status"] == "clean" and results["b"]["status"] == "fix accepted"
+    assert results["b"]["minutes_lost_above_usual"] == 50.0 and spend(cfg.runs) == 5.0
+    events = [
+        json.loads(line)["event"] for line in (cfg.out / "log.jsonl").read_text().splitlines()
+    ]
+    assert events[0] == "night_started" and events[-1] == "night_finished"
+    assert verify_log(cfg.out / "log.jsonl")[0]
+
+
+def test_the_budget_cap_stops_new_work_and_marks_the_rest(tmp_path: Path) -> None:
+    cfg = _config(tmp_path, budget_usd=5.0)
+    launcher = FakeLauncher(cfg, {n: 1.0 for n in "abcd"}, cost=3.0)
+    results = _night(cfg, launcher, _arrivals("a b c d"))
+    assert launcher.started == ["a", "b"]  # $6 spent by two: over the cap
+    assert results["c"]["status"] == "not attempted: budget"
+    assert (cfg.out / night.STOP_FLAG).exists()
+    assert json.loads((cfg.runs / "d" / "not_attempted.json").read_text())["reason"] == "budget"
+    text = (cfg.out / "log.jsonl").read_text()
+    assert "budget_reached" in text and text.count('"event": "not_attempted"') == 2
+
+
+def test_a_workflow_is_only_started_if_its_worst_case_still_fits(tmp_path: Path) -> None:
+    cfg = _config(tmp_path, budget_usd=5.2)  # room for two reserves; a third would not fit
+    launcher = FakeLauncher(cfg, {n: 1.0 for n in "abc"}, cost=1.5)
+    results = _night(cfg, launcher, _arrivals("a b c"))
+    assert launcher.started == ["a", "b"] and results["c"]["status"] == "not attempted: budget"
+    assert spend(cfg.runs) == 3.0 and not (cfg.out / night.STOP_FLAG).exists()
+
+
+def test_a_crashed_workflow_is_restarted_up_to_twice(tmp_path: Path) -> None:
+    cfg = _config(tmp_path)
+    launcher = FakeLauncher(cfg, {"a": 1.0, "b": 1.0})
+    launcher.crashes = {"a": 2, "b": 3}
+    results = _night(cfg, launcher, _arrivals("a b"))
+    assert results["a"]["status"] == "fix accepted" and launcher.started.count("a") == 3
+    assert results["b"]["status"] == "workflow failed" and launcher.started.count("b") == 3
+
+
+def test_a_failed_scan_is_recorded_and_the_night_goes_on(tmp_path: Path) -> None:
+    cfg = _config(tmp_path)
+    launcher = FakeLauncher(cfg, {"b": 1.0})
+    scan = launcher.scan
+    launcher.scan = lambda a: FakeJob(0, code=2) if a.name == "a" else scan(a)  # type: ignore[method-assign]
+    results = _night(cfg, launcher, _arrivals("a b"))
+    assert results["a"]["status"] == "scan failed" and results["b"]["status"] == "fix accepted"
+
+
+def test_nothing_new_starts_after_the_night_is_over(tmp_path: Path) -> None:
+    cfg = _config(tmp_path, hours=0.01, poll_s=100.0)  # 36 s long, polled every 100 s
+    launcher = FakeLauncher(cfg, {"a": 1.0})
+    results = _night(cfg, launcher, _arrivals("a"))
+    assert launcher.started == [] and results["a"]["status"] == "not attempted: out of time"
+
+
+def test_the_morning_summary_names_every_shift(tmp_path: Path) -> None:
+    cfg = _config(tmp_path, budget_usd=5.0)
+    launcher = FakeLauncher(cfg, {"a": 3.0, "b": 2.0, "c": 1.0}, cost=3.0)
+    results = _night(cfg, launcher, _arrivals("a b c quiet"))
+    results["a"]["needs_human"] = True
+    text = night.write_summary(cfg, results, cfg.out / "log.jsonl").read_text()
+    assert "Shifts arrived: 4; flagged: 3; fixes accepted: 2" in text
+    assert "Flagged for a human (partial fixes): a" in text and "Not attempted: c" in text
+    assert "hash chain intact" in text and "$6.00 of $5.00" in text and "| quiet |" in text
+
+
+def test_the_real_run_is_checked_before_it_starts(tmp_path: Path) -> None:
+    cfg = _config(tmp_path)
+    arrivals = _arrivals("incident_01") + [
+        Arrival("h", Path("data/holdout/h.parquet"), "healthy", 0)
+    ]
+    problems = night.preflight(cfg, arrivals)
+    assert any("no Watcher profile" in p for p in problems)
+    assert any("no replay spec" in p and "incident_01" in p for p in problems)
+    assert any("holdout" in p for p in problems)
+    ready = _config(tmp_path, dry_run=True)
+    (tmp_path / "profile.json").write_text("{}")
+    assert night.preflight(ready, arrivals[:1]) == []
+
+
+def test_the_command_line_builds_a_night_and_writes_the_summary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(codebase, "REPO", tmp_path / "repo")
+    for name in ("data/incidents/incident_01.parquet", "data/seeds/shift_11.parquet"):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text("")
+    (tmp_path / "profile.json").write_text("{}")
+    seen: dict[str, Any] = {}
+
+    def fake_run(cfg: NightConfig, launcher: Any, arrivals: list[Arrival], log: NightLog) -> Any:
+        seen.update(cfg=cfg, arrivals=arrivals, launcher=launcher)
+        log.event("night_started")
+        return {a.name: {"kind": a.kind, "arrived_s": a.at_s, "status": "clean"} for a in arrivals}
+
+    monkeypatch.setattr(night, "run_night", fake_run)
+    args = ["--dry-run", "--date", "2030-01-02", "--profile", "profile.json", "--hours", "1"]
+    night.main([*args, "--healthy", "data/seeds/*.parquet", "--interval-min", "5"])
+    cfg = seen["cfg"]
+    assert cfg.out.name == "night_2030-01-02_dry" and cfg.interval_s == 300 and cfg.dry_run
+    assert [a.name for a in seen["arrivals"]] == ["incident_01", "shift_11"]
+    assert "--dry-run" in seen["launcher"].common
+    assert "night_2030-01-02_dry/morning_summary.md" in capsys.readouterr().out
+    with pytest.raises(SystemExit, match="no Watcher profile"):
+        night.main([*args[:-4], "--profile", "none.json"])
+
+
+def test_the_launcher_starts_the_scan_and_the_workflow_as_subprocesses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started: list[tuple[list[str], dict[str, str]]] = []
+
+    class Proc:
+        def poll(self) -> int:
+            return 0
+
+    def popen(command: list[str], **kwargs: Any) -> Proc:
+        started.append((command, kwargs["env"]))
+        return Proc()
+
+    monkeypatch.setattr(night.subprocess, "Popen", popen)
+    cfg = _config(tmp_path, dry_run=True, tirion_bin="/fake/tirion")
+    launcher = night.Launcher(cfg)
+    arrival = Arrival("incident_01", tmp_path / "incident_01.parquet", "incident", 0)
+    scan, workflow = launcher.scan(arrival), launcher.workflow(arrival)
+    assert scan.poll() == 0 and workflow.output() == "" and workflow.error() == ""
+    (scan_cmd, _), (flow_cmd, env) = started
+    assert scan_cmd[-len(launcher.common) - 2 :][:2] == ["watch", str(arrival.path)]
+    assert flow_cmd[0] == "node" and flow_cmd[-1] == str(cfg.runs / "incident_01")
+    assert env["TIRION_BIN"] == "/fake/tirion" and env[night.STOP_FLAG_ENV].endswith(
+        night.STOP_FLAG
+    )
+    assert "--dry-run" in json.loads(env["CREW_STAGED_ARGS"])
