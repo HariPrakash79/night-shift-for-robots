@@ -14,6 +14,7 @@ import heapq
 import json
 import math
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -23,9 +24,10 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, Protocol
 
-from crew import checker, codebase
+from crew import checker, codebase, tirion_home
 from crew.profile import PROFILE_PATH
 from crew.staged import NOT_ATTEMPTED, STOP_FLAG_ENV
+from crew.tirion_cli import binary
 
 WORKFLOW = codebase.REPO / "crew" / "omega" / "incident_workflow.mjs"
 FAKE_TIRION = codebase.REPO / "crew" / "fake_tirion.py"
@@ -33,6 +35,7 @@ OMEGA_CORE = Path.home() / "omega-examples" / "packages" / "core" / "dist" / "in
 RESERVE_USD = 2.5  # the most one incident has cost so far is about $2.1
 MAX_RESTARTS = 2
 STOP_FLAG = "STOP_MODEL_CALLS"
+HOLDOUT_INCIDENTS = ("incident_09", "incident_10", "incident_11", "incident_12")  # never tuned on
 DRY_RUN_FAKE_TIRION = {
     "FAKE_TIRION_SLEEP": "4",
     "FAKE_TIRION_CAUSES": "code_bug,code_bug,worn_part,false_alarm",
@@ -66,6 +69,7 @@ class NightConfig:
     code_ref: str = codebase.CODE_REF
     dry_run: bool = False
     tirion_bin: str | None = None
+    tirion_home: Path | None = None  # the nested tirion's own home; None uses the user's
 
     @property
     def runs(self) -> Path:
@@ -197,6 +201,8 @@ class Launcher:
         }
         if cfg.tirion_bin:
             self.env["TIRION_BIN"] = cfg.tirion_bin
+        if cfg.tirion_home:
+            self.env["TIRION_HOME"] = str(cfg.tirion_home)
         if cfg.dry_run:  # what the rehearsal's fake tirion does; kept out of os.environ
             for name, value in DRY_RUN_FAKE_TIRION.items():
                 self.env.setdefault(name, value)
@@ -395,24 +401,36 @@ def write_summary(cfg: NightConfig, results: dict[str, dict[str, Any]], log_path
     return path
 
 
+def _real_run_problems(cfg: NightConfig, arrivals: Sequence[Arrival]) -> list[str]:
+    problems = []
+    if not OMEGA_CORE.is_file():
+        problems.append(f"Omega is not built at {OMEGA_CORE}")
+    for program in ("node", binary()):
+        if shutil.which(program) is None:
+            problems.append(f"{program} is not on PATH")
+    if cfg.tirion_home and not tirion_home.settings_file(cfg.tirion_home).is_file():
+        problems.append(f"no settings in the tirion home {cfg.tirion_home}")
+    try:
+        checker.verify_frozen()
+    except RuntimeError as error:
+        problems.append(str(error))
+    problems += [
+        f"no replay spec {cfg.spec_dir / (a.name + '.json')}"
+        for a in arrivals
+        if a.kind == "incident" and not (cfg.spec_dir / f"{a.name}.json").is_file()
+    ]
+    return problems
+
+
 def preflight(cfg: NightConfig, arrivals: Sequence[Arrival]) -> list[str]:
     """Reasons the real run could not work; empty when it is ready."""
     problems = []
     if not cfg.profile.is_file():
         problems.append(f"no Watcher profile at {cfg.profile}")
     if not cfg.dry_run:
-        if not OMEGA_CORE.is_file():
-            problems.append(f"Omega is not built at {OMEGA_CORE}")
-        try:
-            checker.verify_frozen()
-        except RuntimeError as error:
-            problems.append(str(error))
-        problems += [
-            f"no replay spec {cfg.spec_dir / (a.name + '.json')}"
-            for a in arrivals
-            if a.kind == "incident" and not (cfg.spec_dir / f"{a.name}.json").is_file()
-        ]
+        problems += _real_run_problems(cfg, arrivals)
     problems += [f"{a.path} is in the holdout set" for a in arrivals if "holdout" in a.path.parts]
+    problems += [f"{a.name} is a holdout incident" for a in arrivals if a.name in HOLDOUT_INCIDENTS]
     return problems
 
 
@@ -428,10 +446,10 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--budget", type=float, default=20.0)
     parser.add_argument("--max-parallel", type=int, default=2)
     parser.add_argument("--date", default=date.today().isoformat())
-    parser.add_argument("--incidents", nargs="+", default=["data/incidents/*.parquet"])
     parser.add_argument(
-        "--healthy", nargs="+", default=["data/seeds/*.parquet", "data/baseline/day_0[1-3].parquet"]
+        "--incidents", nargs="+", default=["data/incidents/incident_0[1-8].parquet"]
     )
+    parser.add_argument("--healthy", nargs="+", default=["data/seeds/*.parquet"])
     parser.add_argument("--profile", type=Path, default=PROFILE_PATH)
     parser.add_argument("--spec-dir", type=Path, default=Path.home() / "night-shift-replay")
     parser.add_argument("--dry-run", action="store_true", help="fake tirion, fake replays")
@@ -450,6 +468,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         poll_s=2.0 if args.dry_run else 10.0,
         dry_run=args.dry_run,
         tirion_bin=str(FAKE_TIRION) if args.dry_run else None,
+        tirion_home=None if args.dry_run else tirion_home.ensure(),
     )
     arrivals = build_schedule(
         _expand(args.incidents), _expand(args.healthy), cfg.interval_s, cfg.hours

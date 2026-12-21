@@ -16,6 +16,9 @@ RETRY_EXIT = 75
 GRACE_S = 60  # extra time for tirion to write its result after its own --timeout fires
 
 Runner = Callable[..., subprocess.CompletedProcess[str]]
+# Settings only the crew's own steps need. A model session with a shell could read them, and
+# they name the replay-spec folder that only the Checker may use.
+SCRUBBED_ENV = ("CREW_STAGED_ARGS", "NIGHT_STOP_FLAG", "OMEGA_CORE", "PYTHON_BIN")
 
 
 class ProviderDownError(RuntimeError):
@@ -38,6 +41,12 @@ def binary() -> str:
     return os.environ.get("TIRION_BIN", "tirion")
 
 
+def child_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    """The environment of a tirion run: ours without the crew's settings, plus ``extra``."""
+    kept = {name: value for name, value in os.environ.items() if name not in SCRUBBED_ENV}
+    return {**kept, **(extra or {})}
+
+
 def _parse(text: str) -> dict[str, Any] | None:
     try:
         value = json.loads(text)
@@ -51,6 +60,8 @@ def run_tirion(
     cwd: Path,
     timeout_s: int,
     runner: Runner | None = None,
+    *,
+    extra_env: dict[str, str] | None = None,
 ) -> CliRun:
     """Run once, and once more if the provider could not be reached."""
     runner = runner or subprocess.run
@@ -63,6 +74,7 @@ def run_tirion(
             done = runner(
                 [binary(), *args],
                 cwd=cwd,
+                env=child_env(extra_env),
                 capture_output=True,
                 text=True,
                 timeout=timeout_s + GRACE_S,

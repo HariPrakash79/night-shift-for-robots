@@ -1,4 +1,5 @@
 /data/
+/.nightshift/
 /runs/incident_*/
 /runs/night_*/incidents/
 /runs/night_*/jobs/
