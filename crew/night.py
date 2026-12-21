@@ -392,6 +392,14 @@ def run_night(
     return night.results
 
 
+def _reason(result: dict[str, Any]) -> str:
+    """One table cell: why this shift failed or was not attempted, kept to one line."""
+    text = str(result.get("error_reason") or "").strip()
+    if not text:
+        return "-"
+    return text if len(text) <= REASON_CHARS else text[: REASON_CHARS - 1] + "…"
+
+
 def write_summary(cfg: NightConfig, results: dict[str, dict[str, Any]], log_path: Path) -> Path:
     """The morning summary, in Markdown."""
     ok, events = verify_log(log_path)
@@ -403,7 +411,7 @@ def write_summary(cfg: NightConfig, results: dict[str, dict[str, Any]], log_path
     rows = [
         f"| {n} | {r['kind']} | {int(r['arrived_s'] // 60)} min | {r.get('flagged', '-')} "
         f"| {r.get('cause') or '-'} | {r['status']} | {r.get('model_cost_usd') or '-'} "
-        f"| {str(r.get('error_reason') or '-')[-REASON_CHARS:]} |"
+        f"| {_reason(r)} |"
         for n, r in results.items()
     ]
     lines = [

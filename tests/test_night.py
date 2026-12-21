@@ -221,6 +221,10 @@ def test_the_morning_summary_shows_each_failures_reason(tmp_path: Path) -> None:
     text = night.write_summary(cfg, results, cfg.out / "log.jsonl").read_text()
     assert "| Reason |" in text and plan_gone in text
     assert "- Failed: a (each failure's reason is in the table)" in text
+    assert "| - |" in text  # a shift that did not fail has no reason
+    long = {**results, "c": {**results["a"], "error_reason": "x" * 500}}
+    cell = night._reason(long["c"])
+    assert cell.startswith("x") and cell.endswith("…") and len(cell) == night.REASON_CHARS
 
 
 def test_a_failed_scan_is_recorded_and_the_night_goes_on(tmp_path: Path) -> None:
