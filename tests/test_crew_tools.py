@@ -2,6 +2,7 @@
 
 import json
 import subprocess
+from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
@@ -58,6 +59,7 @@ def test_usage_finds_cost_and_tokens_wherever_they_are() -> None:
     assert isinstance(CliRun(0, None, "", 0.0, 1), CliRun)
 
 
+@pytest.mark.needs_git
 def test_the_deployed_copy_has_no_git_history_and_changes_are_detected(tmp_path: Path) -> None:
     copy = codebase.deployed_copy(tmp_path / "copy")
     assert not (copy / ".git").exists()
@@ -76,6 +78,7 @@ def test_the_deployed_copy_has_no_git_history_and_changes_are_detected(tmp_path:
     assert "+++ b/robot_code/extra.py" in codebase.diff(reference, copy)
 
 
+@pytest.mark.needs_git
 def test_the_full_tree_has_the_deployed_code_and_the_current_crew_tools_but_no_history(
     tmp_path: Path,
 ) -> None:
@@ -143,10 +146,42 @@ def test_the_checker_runs_replays_as_a_subprocess_in_a_code_tree(
     assert len(json.loads(out.read_text())) == 2
 
 
+def test_checker_version_1_settings_are_frozen_and_cannot_be_refrozen(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    record = json.loads(checker.FROZEN_PATH.read_text(encoding="utf-8"))
+    assert record["checker_version"] == 1 and record["frozen_at_utc"].endswith("+00:00")
+    assert record["settings"] == checker.settings()
+    assert record["settings_sha256"] == checker.settings_hash()
+    assert checker.verify_frozen() == record
+    wanted = {"min_mean_removed": 0.7, "min_seed_removed": 0.5, "partial_remaining": 0.15}
+    assert {k: v for k, v in record["settings"].items() if k in wanted} == wanted
+    assert record["settings"]["extra_shift_seeds"] == [4001, 4002, 4003, 4004]
+
+    path = tmp_path / "frozen.json"
+    made = checker.freeze(path, datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC))
+    assert made["frozen_at_utc"] == "2026-01-02T03:04:05+00:00"
+    with pytest.raises(FileExistsError, match="already exists"):
+        checker.freeze(path)
+    path.write_text(json.dumps({**made, "settings_sha256": "0" * 64}))
+    with pytest.raises(RuntimeError, match="settings changed"):
+        checker.verify_frozen(path)
+    with pytest.raises(RuntimeError, match="no frozen checker settings"):
+        checker.verify_frozen(tmp_path / "none.json")
+    checker.main(["freeze", str(tmp_path / "again.json")])
+    checker.main(["verify", str(checker.FROZEN_PATH)])
+    assert "checker version 1, frozen" in capsys.readouterr().out
+
+
 def test_test_results_are_parsed(tmp_path: Path) -> None:
     (tmp_path / "test_a.py").write_text("def test_ok():\n    assert True\n")
     good = checker.run_tests(tmp_path)
     assert (good["exit_code"], good["passed"], good["failed"]) == (0, 1, 0)
+    (tmp_path / "test_s.py").write_text(
+        "import pytest\n\n@pytest.mark.skip\ndef test_s():\n    pass\n"
+    )
+    assert checker.run_tests(tmp_path)["skipped"] == 1
+    (tmp_path / "test_s.py").unlink()
     (tmp_path / "test_b.py").write_text("def test_bad():\n    assert False\n")
     bad = checker.run_tests(tmp_path)
     assert bad["exit_code"] != 0 and bad["failed"] == 1

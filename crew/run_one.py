@@ -55,6 +55,7 @@ class Settings:
     job: checker.Job = checker.run_job
     tests: Callable[[Path], dict[str, Any]] = checker.run_tests
     scenarios: int = checker.SCENARIOS
+    frozen_path: Path | None = checker.FROZEN_PATH  # None skips the frozen-settings check
 
 
 class Loop:
@@ -87,6 +88,8 @@ class Pipeline:
     """Watcher, Analyst, then up to two rounds of Fixer and Checker for one shift."""
 
     def __init__(self, shift: Path, settings: Settings) -> None:
+        if settings.frozen_path is not None:
+            checker.verify_frozen(settings.frozen_path)
         self.shift = shift
         self.cfg = settings
         self.name = shift.stem
@@ -142,6 +145,7 @@ class Pipeline:
         self, incident: dict[str, Any], analysis: dict[str, Any], deployed: Path, code_key: str
     ) -> None:
         previous: dict[str, Any] | None = None
+        base: Path | None = None  # the last usable attempt, which the next one builds on
         final: dict[str, Any] = {}
         for number in range(1, fixer.MAX_ATTEMPTS + 1):
             final = self._attempt(
@@ -151,12 +155,22 @@ class Pipeline:
                 deployed=deployed,
                 code_key=code_key,
                 previous=previous,
+                base=base,
             )
-            previous = final if "checks" not in final else _feedback(final)
+            usable = "checks" in final
+            previous = _feedback(final) if usable else final
+            base = self.work / f"attempt_{number}" if usable else None
             if final["passed"]:
                 break
         _save(self.out_dir / "verdict.json", final)
-        self.summary["outcome"] = "fix accepted" if final["passed"] else "no fix accepted"
+        level = final.get("level", "fail")
+        self.summary["level"] = level
+        self.summary["needs_human"] = bool(final.get("needs_human"))
+        self.summary["unexplained"] = final.get("unexplained")
+        self.summary["outcome"] = {
+            "pass": "fix accepted",
+            "partial": "fix accepted (partial: unexplained excess, flagged for a human)",
+        }.get(level, "no fix accepted")
         self.summary["verdict"] = final.get("checks", final.get("reason"))
 
     def _attempt(
@@ -168,11 +182,19 @@ class Pipeline:
         deployed: Path,
         code_key: str,
         previous: dict[str, Any] | None,
+        base: Path | None = None,
     ) -> dict[str, Any]:
         out_dir, work = self.out_dir, self.work
         if not (work / f"attempt_{number}").exists():  # the copy was deleted: redo the step
             self.loop.state.pop(f"fixer_{number}", None)
-        fix_key = _key(analysis, code_key, previous)
+        patch_path = out_dir / f"fix_{number - 1}.patch"
+        if base is not None and not (base.exists() and patch_path.exists()):
+            base = None
+        previous_patch = patch_path.read_text(encoding="utf-8") if base is not None else None
+        parts: list[Any] = [analysis, code_key, previous]
+        if previous_patch is not None:  # a first attempt keeps the key it always had
+            parts.append(previous_patch)
+        fix_key = _key(*parts)
 
         def fix() -> dict[str, Any]:
             fixer.run_fix(
@@ -183,6 +205,8 @@ class Pipeline:
                 work=work,
                 out_dir=out_dir,
                 previous_verdict=previous,
+                base=base,
+                previous_patch=previous_patch,
                 runner=self.cfg.tirion_runner,
             )
             meta = _json(out_dir / f"fix_{number}_meta.json")
@@ -197,7 +221,7 @@ class Pipeline:
 
         spec_path = self.cfg.spec_dir / f"{self.name}.json"
         patch = (out_dir / f"fix_{number}.patch").read_text(encoding="utf-8")
-        check_key = _key(fix_key, patch, _file_key(spec_path))
+        check_key = _key(fix_key, patch, _file_key(spec_path), checker.settings_hash())
 
         def check() -> dict[str, Any]:
             verdict = checker.check(
@@ -244,9 +268,9 @@ def _feedback(verdict: dict[str, Any]) -> dict[str, Any]:
     shift = verdict["failed_shift"]
     return {
         "checks": verdict["checks"],
-        "excess_minutes_before": shift["excess_minutes_before"],
-        "excess_minutes_after": shift["excess_minutes_after"],
-        "excess_removed": shift["excess_removed"],
+        "excess_removed_mean": shift["excess_removed_mean"],
+        "excess_removed_min": shift["excess_removed_min"],
+        "excess_removed_per_replay": [row["excess_removed"] for row in shift["seeds"]],
         "unseen_minutes_before_after": [
             verdict["unseen_scenarios"]["before"]["minutes"],
             verdict["unseen_scenarios"]["after"]["minutes"],
@@ -267,6 +291,9 @@ def main(argv: Sequence[str] | None = None) -> None:
     settings = Settings(args.work_root, args.spec_dir, args.profile, args.code_ref)
     summary = run(args.shift, settings)
     print(f"{summary['incident']}: {summary['outcome']}")
+    if summary.get("needs_human"):
+        left = summary["unexplained"]["excess_remaining_mean"]
+        print(f"  NEEDS A HUMAN: {left:.0%} of the excess minutes lost remain unexplained")
     for step in summary["steps"]:
         status = "skipped (already done)" if step["skipped"] else f"{step['seconds']} s"
         cost = "" if step["cost_usd"] is None else f", ${step['cost_usd']:.4f}"

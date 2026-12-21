@@ -56,6 +56,7 @@ def write_brief(
     incident: dict[str, Any],
     analysis: dict[str, Any],
     previous: dict[str, Any] | None,
+    previous_patch: str | None = None,
 ) -> str:
     """The text of incident.md."""
     evidence = analysis["evidence"]
@@ -77,6 +78,8 @@ Window: {incident["time_window"]["start_s"]} s to {incident["time_window"]["end_
 
 ## Rules
 - Edit only files under `robot_code/`. Anything changed elsewhere voids the attempt.
+- Everything you need is in this folder. Reading or listing anything outside it is refused
+  and ends the run.
 - `robot_code/` talks to the simulator only through `simulator/interface.py`; read it for
   the meaning of `Observation` and `Command`. The rest of the simulator is not here and you
   cannot run the fleet. Work from the code and the facts.
@@ -85,13 +88,26 @@ Window: {incident["time_window"]["start_s"]} s to {incident["time_window"]["end_
 - Reply with two sentences: what was wrong and what you changed.
 """
     if previous is not None:
+        if previous_patch:
+            text += f"""
+## Your previous attempt
+Its changes are already applied in this folder. Build on them; do not start again. They are:
+```diff
+{previous_patch}```
+"""
+        else:
+            text += """
+## Your previous attempt
+It produced no usable change, so this folder is a fresh copy of the deployed code.
+"""
         text += f"""
-## Your previous attempt did not pass the automatic checks
+The automatic checks did not pass it:
 ```json
 {json.dumps(previous, indent=1)}
 ```
-Excess minutes are minutes lost beyond each robot's usual. A passing fix leaves at most
-20% of the excess it had before.
+Excess minutes are minutes lost beyond each robot's usual. The failed shift is replayed
+several times with different random noise. A passing fix removes at least 70% of the excess on
+average and at least 50% in every replay.
 """
     return text
 
@@ -105,15 +121,22 @@ def run_fix(
     work: Path,
     out_dir: Path,
     previous_verdict: dict[str, Any] | None = None,
+    base: Path | None = None,
+    previous_patch: str | None = None,
     runner: Runner | None = None,
 ) -> FixAttempt:
-    """Prepare a copy, run the Fixer in it and save its result before anything else happens."""
+    """Prepare a copy, run the Fixer in it and save its result before anything else happens.
+
+    The copy starts from ``base``, a usable earlier attempt, or else from ``deployed``. The
+    patch and the outside-change check always compare with ``deployed``, so they are cumulative.
+    """
     folder = work / f"attempt_{number}"
     if folder.exists():
         shutil.rmtree(folder)
-    shutil.copytree(deployed, folder, ignore=shutil.ignore_patterns("__pycache__"))
+    ignore = shutil.ignore_patterns("__pycache__", ".tirion", ".pytest_cache")
+    shutil.copytree(base or deployed, folder, ignore=ignore)
     (folder / codebase.BRIEF).write_text(
-        write_brief(incident, analysis, previous_verdict), encoding="utf-8"
+        write_brief(incident, analysis, previous_verdict, previous_patch), encoding="utf-8"
     )
     args = [
         "--prompt", f"@{codebase.BRIEF}",

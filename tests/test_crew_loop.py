@@ -17,6 +17,8 @@ from simulator.config import SimConfig
 from simulator.engine import simulate
 from simulator.telemetry import write_parquet
 
+pytestmark = pytest.mark.needs_git  # these copy the deployed code out of the repository
+
 LOST = list(METRICS).index("minutes_lost")
 PASSING_TESTS = {"ran": True, "exit_code": 0, "summary": "1 passed", "passed": 1, "failed": 0}
 
@@ -149,23 +151,65 @@ def test_an_attempt_that_changes_nothing_or_too_much_or_fails_is_not_usable(
     assert bool(attempt.outside_changes) is (edit is touch_simulator)
 
 
-def _numbers(minutes: float, tasks: int = 100, digest: str = "d") -> dict[str, Any]:
-    return {"minutes": {"1": minutes, "2": 1.0}, "tasks_done": tasks, "digest": digest}
+def test_a_later_attempt_starts_from_an_earlier_one_but_is_still_compared_with_the_deployed_code(
+    deployed: Path, tmp_path: Path
+) -> None:
+    work, out = tmp_path / "work", tmp_path / "out"
+    first = fixer.run_fix(
+        1, INCIDENT, CODE_BUG, deployed=deployed, work=work, out_dir=out,
+        runner=fake_tirion(edit=shorten_timeout),
+    )  # fmt: skip
+    second = fixer.run_fix(
+        2, INCIDENT, CODE_BUG, deployed=deployed, work=work, out_dir=out,
+        previous_verdict={"excess_removed_mean": 0.6}, base=first.folder,
+        previous_patch=first.patch, runner=fake_tirion(edit=lambda folder: None),
+    )  # fmt: skip
+    assert "COMMAND_TIMEOUT_S = 1\n" in (second.folder / "robot_code" / "drive.py").read_text()
+    assert second.patch == first.patch and second.usable and not second.outside_changes
+    brief = (second.folder / "incident.md").read_text()
+    assert "already applied" in brief and "+COMMAND_TIMEOUT_S = 1" in brief
 
 
-def test_the_shift_check_needs_80_percent_of_the_excess_gone() -> None:
+def _runs(*minutes: float, digest: str = "d") -> dict[int, dict[str, Any]]:
+    """Shift replays of one zone for seeds 3007, 3008, ...; robot 1 loses ``minutes``."""
+    return {
+        3007 + i: {"minutes": {"1": m, "2": 1.0}, "tasks_done": 100, "digest": digest}
+        for i, m in enumerate(minutes)
+    }
+
+
+def _shift_check(before: dict[int, Any], after: dict[int, Any]) -> dict[str, Any]:
     profile = _profile()
-    profile.own[LOST, 1, -1] = 2.0
+    profile.own[LOST, 1, -1] = 2.0  # robot 1 usually loses 2 minutes
     incident = {"robot_ids": [1, 99], "robots": [{"robot_id": 1, "minutes_lost": 12.0}]}
-    good = checker.shift_numbers(_numbers(12.0), _numbers(3.9, digest="e"), incident, profile)
-    assert good["excess_minutes_before"] == 10.0 and good["excess_removed"] == 0.81
+    return checker.shift_numbers(before, after, incident, profile, 3007)
+
+
+def test_the_shift_check_needs_70_percent_on_average_and_50_in_every_replay() -> None:
+    before = _runs(*[12.0] * 5)  # an excess of 10 minutes each
+    good = _shift_check(before, _runs(5.0, 3.0, 4.0, 6.0, 2.0, digest="e"))
+    assert [row["excess_removed"] for row in good["seeds"]] == [0.7, 0.9, 0.8, 0.6, 1.0]
+    stats = (good["excess_removed_mean"], good["excess_removed_min"], good["excess_removed_max"])
+    assert stats == (0.8, 0.6, 1.0) and good["excess_removed_sd"] == 0.1581
+    assert good["excess_remaining_mean"] == 0.2 and good["excess_minutes_remaining_mean"] == 2.0
     assert good["passed"] and good["replay_valid"] and not good["identical_to_before"]
-    bad = checker.shift_numbers(_numbers(12.0), _numbers(4.5), incident, profile)
-    assert not bad["passed"] and bad["excess_kept"] == 0.25
-    drifted = checker.shift_numbers(_numbers(11.0), _numbers(2.0), incident, profile)
-    assert not drifted["replay_valid"]
-    none = checker.shift_numbers(_numbers(1.0), _numbers(1.0), incident, profile)
-    assert none["excess_kept"] is None and not none["passed"]
+    low_seed = _shift_check(before, _runs(3.0, 3.0, 3.0, 3.0, 8.0))  # mean 0.8, one seed 0.4
+    assert low_seed["mean_ok"] and not low_seed["min_ok"] and not low_seed["passed"]
+    low_mean = _shift_check(before, _runs(*[6.0] * 5))  # every seed 0.6
+    assert low_mean["min_ok"] and not low_mean["mean_ok"] and not low_mean["passed"]
+    edge = _shift_check(before, _runs(5.0, 5.0, 5.0, 5.0, 5.0))  # exactly 0.7 each
+    assert edge["passed"]
+
+
+def test_the_shift_check_rejects_a_replay_that_drifts_or_has_no_excess() -> None:
+    drifted = _runs(11.0, 12.0, 12.0, 12.0, 12.0)  # does not reproduce the incident's 12.0
+    result = _shift_check(drifted, _runs(2.0, 2.0, 2.0, 2.0, 2.0))
+    assert not result["replay_valid"] and result["replay_matches_incident_within_min"] == 1.0
+    none = _shift_check(_runs(*[1.0] * 5), _runs(*[1.0] * 5))  # robot 1 is below its usual
+    assert none["excess_removed_mean"] is None and not none["passed"]
+    assert none["seeds"][0]["excess_removed"] is None
+    single = _shift_check(_runs(12.0), _runs(2.0))
+    assert single["excess_removed_sd"] == 0.0
 
 
 def _row(seed: int, conditions: bool, minutes: float, tasks: int = 10) -> dict[str, Any]:
@@ -189,13 +233,19 @@ def test_unseen_scenarios_must_not_get_worse() -> None:
         checker.unseen_numbers(before, [_row(1, False, 1.0)] * 4)
 
 
-def _replays(after_minutes: dict[str, float]) -> Any:
-    """Fake replays: the deployed tree loses 10 min; each fix tree as listed by tree name."""
+def _replays(after_minutes: dict[str, Any]) -> Any:
+    """Fake replays: the deployed tree loses 10 min; each fix tree as listed by tree name.
+
+    A listed value is minutes lost, or a dict of minutes by seed.
+    """
 
     def job(tree: Path, kind: str, spec: Path, out: Path, extra: Any = ()) -> Any:
         broken = tree.name == "tree_deployed"
         if kind == "shift":
-            minutes = 10.0 if broken else after_minutes[tree.name]
+            value = 10.0 if broken else after_minutes[tree.name]
+            minutes = (
+                value[json.loads(spec.read_text())["seed"]] if isinstance(value, dict) else value
+            )
             return {
                 "minutes": {"1": minutes},
                 "tasks_done": 5,
@@ -214,6 +264,7 @@ def test_the_checker_runs_every_check_and_reports_every_number(
     codebase.deployed_copy(attempt)
     shorten_timeout(attempt)
     incident = {"robot_ids": [1], "robots": [{"robot_id": 1, "minutes_lost": 10.0}]}
+    (tmp_path / "s.json").write_text(json.dumps({"seed": 3007}))
     common: dict[str, Any] = {
         "deployed": deployed, "incident": incident, "spec_path": tmp_path / "s.json",
         "profile": _profile(), "work": tmp_path / "work", "scenarios": 4,
@@ -226,12 +277,24 @@ def test_the_checker_runs_every_check_and_reports_every_number(
 
     verdict = checker.check(1, attempt, job=_replays({"tree_fix_1": 1.0}), tests=tests, **common)
     assert verdict["passed"] and all(verdict["checks"].values()) and ran == ["tree_fix_1"]
-    assert (
-        verdict["failed_shift"]["excess_removed"] == 0.9
-        and verdict["unseen_scenarios"]["scenarios"] == 4
-    )
+    assert verdict["level"] == "pass" and not verdict["needs_human"] and not verdict["unexplained"]
+    shift = verdict["failed_shift"]
+    assert (shift["excess_removed_mean"], shift["excess_removed_min"]) == (0.9, 0.9)
+    assert verdict["checker"]["shift_seeds"] == [3007, 4001, 4002, 4003, 4004]
+    assert verdict["checker"]["settings_sha256"] == checker.settings_hash()
+    assert verdict["unseen_scenarios"]["scenarios"] == 4
     slow = checker.check(1, attempt, job=_replays({"tree_fix_1": 8.0}), tests=tests, **common)
     assert not slow["passed"] and slow["tests"]["ran"] is False and ran == ["tree_fix_1"]
+    assert slow["level"] == "fail" and not slow["needs_human"]
+    one_bad = {3007: 1.0, 4001: 1.0, 4002: 1.0, 4003: 1.0, 4004: 6.0}  # mean 0.8, worst 0.4
+    uneven = checker.check(1, attempt, job=_replays({"tree_fix_1": one_bad}), tests=tests, **common)
+    assert uneven["checks"]["failed_shift_mean_excess_removed_at_least_70pct"]
+    assert not uneven["checks"]["failed_shift_no_seed_below_50pct"] and not uneven["passed"]
+    partial = checker.check(1, attempt, job=_replays({"tree_fix_1": 2.5}), tests=tests, **common)
+    assert partial["passed"] and partial["level"] == "partial" and partial["needs_human"]
+    assert partial["unexplained"]["excess_remaining_mean"] == 0.25
+    assert "unexplained" in partial["unexplained"]["note"]
+    assert "human" in partial["unexplained"]["note"] and ran == ["tree_fix_1"] * 2
     (attempt / "README.md").write_text("changed")
     outside = checker.check(1, attempt, job=_replays({"tree_fix_1": 1.0}), tests=tests, **common)
     assert outside["outside_changes"] == ["README.md"] and not outside["passed"]
@@ -255,15 +318,22 @@ class Env:
         profile = tmp_path / "profile.json"
         _profile().save(profile)
         (tmp_path / "specs").mkdir()
-        (tmp_path / "specs" / "incident_99.json").write_text("{}")
+        (tmp_path / "specs" / "incident_99.json").write_text(json.dumps({"seed": 3007}))
         self.flagged = True
         self.fix_trees: dict[str, float] = {"tree_fix_1": 1.0, "tree_fix_2": 1.0}
         self.tests_ran = 0
         monkeypatch.setattr(watcher, "watch", self._watch)
         self.settings = run_one.Settings(
-            tmp_path / "work", tmp_path / "specs", profile, "v2", tmp_path / "runs",
-            None, self._job, self._tests, 4,
-        )  # fmt: skip
+            work_root=tmp_path / "work",
+            spec_dir=tmp_path / "specs",
+            profile_path=profile,
+            ref="v2",
+            runs=tmp_path / "runs",
+            job=self._job,
+            tests=self._tests,
+            scenarios=4,
+            frozen_path=None,
+        )
 
     def _watch(self, shift: Path, profile: Profile, out: Path) -> dict[str, Any]:
         report = {**copy.deepcopy(INCIDENT), "flagged": self.flagged}
@@ -314,8 +384,36 @@ def test_a_second_attempt_sees_the_numbers_of_the_first(env: Env) -> None:
     summary = env.run(fake_tirion(CODE_BUG, shorten_timeout))
     assert summary["outcome"] == "fix accepted" and env.tests_ran == 1
     brief = (env.settings.work_root / "incident_99" / "attempt_2" / "incident.md").read_text()
-    assert "did not pass" in brief and "excess_removed" in brief
+    assert "did not pass" in brief and "excess_removed_mean" in brief
     assert [s["step"] for s in summary["steps"]][-2:] == ["fixer_2", "checker_2"]
+
+
+def test_a_second_attempt_builds_on_the_first_and_is_shown_its_patch(env: Env) -> None:
+    env.fix_trees["tree_fix_1"] = 11.0
+    env.run(fake_tirion(CODE_BUG, shorten_timeout))
+    work = env.settings.work_root / "incident_99"
+    brief = (work / "attempt_2" / "incident.md").read_text()
+    assert "already applied" in brief and "+COMMAND_TIMEOUT_S = 1" in brief
+    assert "outside it is refused" in brief and "fresh copy" not in brief
+    patch = (env.settings.runs / "incident_99" / "fix_2.patch").read_text()
+    assert "+COMMAND_TIMEOUT_S = 1" in patch  # cumulative: attempt 1's change is still there
+
+
+def test_a_partial_fix_is_accepted_and_flagged_for_a_human(env: Env) -> None:
+    env.fix_trees["tree_fix_1"] = 2.5  # removes 75% of the excess in every replay
+    summary = env.run(fake_tirion(CODE_BUG, shorten_timeout))
+    assert summary["outcome"].startswith("fix accepted (partial")
+    assert summary["level"] == "partial" and summary["needs_human"]
+    assert summary["unexplained"]["excess_remaining_mean"] == 0.25
+    assert [s["step"] for s in summary["steps"]][-1] == "checker_1"  # no second attempt
+    saved = json.loads((env.settings.runs / "incident_99" / "verdict.json").read_text())
+    assert saved["level"] == "partial" and saved["passed"]
+
+
+def test_the_loop_refuses_to_run_with_changed_checker_settings(env: Env, tmp_path: Path) -> None:
+    missing = run_one.Settings(**{**env.settings.__dict__, "frozen_path": tmp_path / "none.json"})
+    with pytest.raises(RuntimeError, match="no frozen checker settings"):
+        run_one.run(env.shift, missing)
 
 
 def test_two_failed_attempts_end_without_a_fix(env: Env) -> None:
@@ -342,6 +440,8 @@ def test_unusable_attempts_are_recorded_and_never_checked(
     assert summary["outcome"] == "no fix accepted" and reason in summary["verdict"]
     assert summary["model_cost_usd"] is None and env.tests_ran == 0
     assert [s["step"] for s in summary["steps"]].count("fixer_2") == 1
+    brief = (env.settings.work_root / "incident_99" / "attempt_2" / "incident.md").read_text()
+    assert "fresh copy of the deployed code" in brief and "already applied" not in brief
 
 
 def test_nothing_is_fixed_for_worn_parts_or_unflagged_shifts(env: Env) -> None:
@@ -370,3 +470,6 @@ def test_the_command_line_prints_timing_and_cost(
     summary["model_cost_usd"] = None
     run_one.main([str(env.shift)])
     assert "not reported by tirion" in capsys.readouterr().out
+    summary.update(needs_human=True, unexplained={"excess_remaining_mean": 0.25})
+    run_one.main([str(env.shift)])
+    assert "NEEDS A HUMAN: 25% of the excess" in capsys.readouterr().out

@@ -1,6 +1,7 @@
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+markers = ["needs_git: reads the repository's Git history; skipped in .git-free code copies"]
 
 [tool.coverage.run]
 source = ["simulator", "robot_code", "crew"]

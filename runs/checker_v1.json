@@ -1,0 +1,23 @@
+{
+  "checker_version": 1,
+  "frozen_at_utc": "2026-12-21T01:51:25+00:00",
+  "settings": {
+    "version": 1,
+    "extra_shift_seeds": [
+      4001,
+      4002,
+      4003,
+      4004
+    ],
+    "min_mean_removed": 0.7,
+    "min_seed_removed": 0.5,
+    "partial_remaining": 0.15,
+    "max_minutes_worse": 0.01,
+    "max_tasks_worse": 0.005,
+    "replay_tolerance_min": 0.01,
+    "unseen_scenarios": 300,
+    "unseen_ticks": 600,
+    "first_unseen_seed": 10000
+  },
+  "settings_sha256": "369b2d08e46ad9cda47b958cea0f9d412997ae490dc2610deacfe7d8571dac02"
+}
