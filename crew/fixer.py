@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from crew import codebase
-from crew.tirion_cli import CliRun, Runner, run_tirion, usage
+from crew.tirion_cli import CliRun, Runner, provider_down, run_tirion, short_error, usage
 
 TIMEOUT_S = 900
 MAX_ATTEMPTS = 2
@@ -160,6 +160,8 @@ def run_fix(
         json.dumps(
             {
                 "exit_code": run.exit_code,
+                "provider_down": provider_down(run),
+                "stderr_tail": short_error(run.stderr),
                 "seconds": round(run.seconds, 1),
                 "attempts": run.attempts,
                 "outside_changes": outside,

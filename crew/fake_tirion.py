@@ -8,7 +8,8 @@ analysis; any other call is the Fixer and applies a canned fix in its working fo
   FAKE_TIRION_SLEEP         seconds to wait inside each call, after it is logged
   FAKE_TIRION_COST_MICROS   reported cost per call, in millionths of a dollar
   FAKE_TIRION_CAUSES        comma list; incident number N gets item N % len(list)
-  FAKE_TIRION_DOWN_SOURCES  comma list of shift names whose calls exit 75 (provider down)
+  FAKE_TIRION_DOWN_SOURCES  comma list of shift names whose calls exit 75 (provider unreachable)
+  FAKE_TIRION_PLAN_GONE     comma list whose calls exit 1 the way a spent plan does
 """
 
 import json
@@ -59,6 +60,17 @@ def main():
     if source in down:
         print("provider unreachable", file=sys.stderr)
         sys.exit(75)
+    gone = [s for s in os.environ.get("FAKE_TIRION_PLAN_GONE", "").split(",") if s]
+    if source in gone:  # the shape of the real 2026-12-21 failure
+        print(
+            f"tirion: failed after 18s - no tool calls - session sess_{os.getpid():x}",
+            file=sys.stderr,
+        )
+        print(
+            "error: This Claude plan is unavailable. Check the session's provider and try again.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
     if analyst:
         causes = [c for c in os.environ.get("FAKE_TIRION_CAUSES", "code_bug").split(",") if c]
         number = int("".join(c for c in source if c.isdigit()) or 0)

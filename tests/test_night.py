@@ -169,6 +169,60 @@ def test_a_crashed_workflow_is_restarted_up_to_twice(tmp_path: Path) -> None:
     assert results["b"]["status"] == "workflow failed" and launcher.started.count("b") == 3
 
 
+def test_a_broken_result_for_one_incident_does_not_end_the_night(tmp_path: Path) -> None:
+    cfg = _config(tmp_path)
+    launcher = FakeLauncher(cfg, {"a": 5.0, "b": 1.0})
+    normal = launcher.workflow
+
+    def workflow(arrival: Arrival) -> FakeJob:
+        job = normal(arrival)
+        if arrival.name == "a":
+            job.done = None  # exits 0 without writing summary.json
+        return job
+
+    launcher.workflow = workflow  # type: ignore[method-assign]
+    results = _night(cfg, launcher, _arrivals("a b"))
+    assert results["a"]["status"] == "workflow failed"
+    assert "FileNotFoundError" in results["a"]["error_reason"]
+    assert results["b"]["status"] == "fix accepted"  # the later incident still ran
+    assert '"event": "runner_error"' in (cfg.out / "log.jsonl").read_text()
+
+
+def test_a_scan_with_no_output_is_recorded_and_the_night_goes_on(tmp_path: Path) -> None:
+    cfg = _config(tmp_path)
+    launcher = FakeLauncher(cfg, {"b": 1.0})
+    quiet = launcher.scan
+    launcher.scan = lambda a: FakeJob(0, output="") if a.name == "a" else quiet(a)  # type: ignore[method-assign]
+    results = _night(cfg, launcher, _arrivals("a b"))
+    assert results["a"]["status"] == "scan failed" and results["a"]["error_reason"]
+    assert results["b"]["status"] == "fix accepted"
+
+
+def test_a_workflow_that_recorded_why_it_stopped_is_not_restarted(tmp_path: Path) -> None:
+    cfg = _config(tmp_path)
+    launcher = FakeLauncher(cfg, {"a": 1.0})
+    launcher.crashes = {"a": 3}
+    (cfg.runs / "a").mkdir(parents=True)
+    (cfg.runs / "a" / night.NOT_ATTEMPTED).write_text(json.dumps({"reason": "provider down"}))
+    results = _night(cfg, launcher, _arrivals("a"))
+    assert launcher.started == ["a"]  # no restarts: the step already said why it stopped
+    assert results["a"]["status"] == "workflow failed" and results["a"]["error_reason"] == "boom"
+
+
+def test_the_morning_summary_shows_each_failures_reason(tmp_path: Path) -> None:
+    cfg = _config(tmp_path)
+    plan_gone = "error: This Claude plan is unavailable. Check the session's provider."
+    results = {
+        "a": {"kind": "incident", "arrived_s": 0, "status": "workflow failed", "flagged": True,
+              "error_reason": plan_gone},
+        "b": {"kind": "incident", "arrived_s": 1800, "status": "fix accepted", "flagged": True},
+    }  # fmt: skip
+    NightLog(cfg.out / "log.jsonl").event("night_started", budget_usd=20.0)
+    text = night.write_summary(cfg, results, cfg.out / "log.jsonl").read_text()
+    assert "| Reason |" in text and plan_gone in text
+    assert "- Failed: a (each failure's reason is in the table)" in text
+
+
 def test_a_failed_scan_is_recorded_and_the_night_goes_on(tmp_path: Path) -> None:
     cfg = _config(tmp_path)
     launcher = FakeLauncher(cfg, {"b": 1.0})

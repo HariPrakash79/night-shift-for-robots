@@ -13,7 +13,15 @@ from typing import Any
 
 from crew import codebase
 from crew.evidence import digest
-from crew.tirion_cli import RETRY_EXIT, CliRun, ProviderDownError, Runner, run_tirion, usage
+from crew.tirion_cli import (
+    CliRun,
+    ProviderDownError,
+    Runner,
+    provider_down,
+    run_tirion,
+    short_error,
+    usage,
+)
 
 CAUSES = ("code_bug", "worn_part", "false_alarm")
 TIMEOUT_S = 300
@@ -205,11 +213,14 @@ def analyse(
     (out_dir / "analyst_result.json").write_text(
         json.dumps(run.result, indent=2) + "\n", encoding="utf-8"
     )
-    if run.exit_code == RETRY_EXIT:
-        raise ProviderDownError(f"provider unreachable after {run.attempts} attempts")
+    if provider_down(run):
+        raise ProviderDownError(
+            f"provider unusable after {run.attempts} attempt(s), exit code "
+            f"{run.exit_code}: {short_error(run.stderr)}"
+        )
     if run.exit_code != 0:
         raise RuntimeError(
-            f"analyst run failed with exit code {run.exit_code}: {run.stderr[-300:]}"
+            f"analyst run failed with exit code {run.exit_code}: {short_error(run.stderr, 300)}"
         )
     analysis = validate(parse_reply(text), deployed)
     analysis["meta"] = {

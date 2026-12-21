@@ -269,10 +269,11 @@ def record_outcome(summary: dict[str, Any], final: dict[str, Any]) -> None:
 
 
 def _why_unusable(meta: dict[str, Any]) -> str:
-    if meta["exit_code"] == RETRY_EXIT:
-        return "not attempted: provider down (exit 75 after a retry)"
+    tail = meta.get("stderr_tail", "")
+    if meta.get("provider_down") or meta["exit_code"] == RETRY_EXIT:
+        return f"not attempted: provider down (exit {meta['exit_code']}): {tail}"
     if meta["exit_code"] != 0:
-        return f"fixer exited with {meta['exit_code']}"
+        return f"fixer exited with {meta['exit_code']}: {tail}"
     if meta["outside_changes"]:
         return f"changed files outside robot_code/: {meta['outside_changes']}"
     return "the fixer changed nothing"

@@ -36,6 +36,35 @@ class CliRun:
     attempts: int
 
 
+# What tirion prints when the provider, not the work, is at fault. Exit 75 is its own signal for
+# "unreachable, safe to repeat", but a plan or quota that has run out exits 1 with one of these.
+PROVIDER_DOWN_MESSAGES = (
+    "plan is unavailable",
+    "plan unavailable",
+    "provider is unavailable",
+    "no provider",
+    "service unavailable",
+    "overloaded",
+    "rate limit",
+    "usage limit",
+    "quota",
+    "insufficient credit",
+)
+
+
+def provider_down(run: CliRun) -> bool:
+    """True if the run failed because the provider was unusable, not because of the task."""
+    if run.exit_code == RETRY_EXIT:
+        return True
+    lowered = run.stderr.lower()
+    return run.exit_code != 0 and any(text in lowered for text in PROVIDER_DOWN_MESSAGES)
+
+
+def short_error(text: str, limit: int = 200) -> str:
+    """The tail of an error message on one line, for a log or a report."""
+    return " ".join(text.split())[-limit:]
+
+
 def binary() -> str:
     """The tirion executable; tests point TIRION_BIN at a fake one."""
     return os.environ.get("TIRION_BIN", "tirion")

@@ -30,9 +30,9 @@ STOP_FLAG_ENV = "NIGHT_STOP_FLAG"  # when this file exists, no new model work is
 NOT_ATTEMPTED = "not_attempted.json"
 
 
-def _not_attempted(out: Path, reason: str, step: str) -> dict[str, Any]:
-    _save(out / NOT_ATTEMPTED, {"reason": reason, "step": step})
-    return {"step": step, "not_attempted": reason}
+def _not_attempted(out: Path, reason: str, step: str, detail: str = "") -> dict[str, Any]:
+    _save(out / NOT_ATTEMPTED, {"reason": reason, "step": step, "detail": detail})
+    return {"step": step, "not_attempted": reason, "detail": detail}
 
 
 def _model_work_done(step: str, out: Path) -> bool:
@@ -100,7 +100,9 @@ def _finish(pipe: Pipeline, incident: dict[str, Any]) -> dict[str, Any]:
             _save(out / "verdict.json", final)
             record_outcome(summary, final)
     if (out / NOT_ATTEMPTED).exists():
-        summary["outcome"] = f"not attempted: {_json(out / NOT_ATTEMPTED)['reason']}"
+        record = _json(out / NOT_ATTEMPTED)
+        summary["outcome"] = f"not attempted: {record['reason']}"
+        summary["reason_detail"] = record.get("detail", "")
     summary["total_seconds"] = round(sum(s["seconds"] for s in steps), 1)
     summary["model_cost_usd"] = total_cost([{"cost_usd": s["cost_usd"]} for s in steps])
     _save(out / "summary.json", summary)
@@ -138,8 +140,8 @@ def _model_step(pipe: Pipeline, step: str, incident: dict[str, Any]) -> dict[str
     if step == "analyse":
         try:
             analysis = pipe._analyse(incident, deployed, code_key)
-        except ProviderDownError:
-            return _not_attempted(out, "provider down", step)
+        except ProviderDownError as error:
+            return _not_attempted(out, "provider down", step, str(error))
         return {"step": step, "cause": analysis["cause"], "confidence": analysis["confidence"]}
     number = int(step.rsplit("_", 1)[1])
     previous, base = _carry_over(pipe, number)
@@ -152,8 +154,9 @@ def _model_step(pipe: Pipeline, step: str, incident: dict[str, Any]) -> dict[str
         previous=previous,
         base=base,
     )
-    if str(final.get("reason", "")).startswith("not attempted"):
-        return _not_attempted(out, "provider down", step)
+    reason = str(final.get("reason", ""))
+    if reason.startswith("not attempted"):
+        return _not_attempted(out, "provider down", step, reason)
     return {"step": step, "passed": final["passed"], "level": final.get("level", "fail")}
 
 

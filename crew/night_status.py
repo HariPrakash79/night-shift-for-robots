@@ -22,6 +22,7 @@ STATUS = {
     "workflow_crashed_restarting": "running (restarted)",
     "scan_failed": "scan failed",
     "workflow_failed": "workflow failed",
+    "runner_error": "runner error",
 }
 
 
@@ -63,7 +64,7 @@ def report(run_dir: Path) -> str:
         "recent events:",
         *(
             f"  {e['t']} {e['event']} {e.get('incident', '')} "
-            f"{e.get('outcome', e.get('reason', ''))}"
+            f"{e.get('outcome', e.get('reason', e.get('error', '')))}"
             for e in events[-SHOWN_EVENTS:]
         ),
     ]

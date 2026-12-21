@@ -10,7 +10,14 @@ import pandas as pd
 import pytest
 
 from crew import checker, codebase, evidence, replay_job, spec
-from crew.tirion_cli import CliRun, run_tirion, total_cost, usage
+from crew.tirion_cli import (
+    CliRun,
+    provider_down,
+    run_tirion,
+    short_error,
+    total_cost,
+    usage,
+)
 from robot_code.controller import make_controller
 from simulator.config import SimConfig
 from simulator.engine import simulate
@@ -44,6 +51,29 @@ def test_timeout_and_unreadable_output_are_reported(tmp_path: Path) -> None:
     assert run_tirion(["x"], tmp_path, 5, hangs).exit_code == 143
     assert run_tirion(["x"], tmp_path, 5, lambda *a, **k: _done(0, "not json")).result is None
     assert run_tirion(["x"], tmp_path, 5, lambda *a, **k: _done(0, "[1]")).result is None
+
+
+# Exactly what tirion wrote on 2026-12-21, when the night's analyst calls started failing.
+PLAN_GONE = (
+    "tirion: session sess_f02ef9322cfa909b\n"
+    "tirion: failed after 18s - no tool calls - session sess_f02ef9322cfa909b\n"
+    "error: This Claude plan is unavailable. Check the session's provider and try again.\n"
+)
+
+
+def test_a_spent_plan_counts_as_the_provider_being_down() -> None:
+    spent = CliRun(1, None, PLAN_GONE, 18.0, 1)
+    assert provider_down(spent)
+    assert provider_down(CliRun(75, None, "provider unreachable", 1.0, 2))
+    for text in ("error: rate limit reached", "503 service unavailable", "model overloaded"):
+        assert provider_down(CliRun(1, None, text, 1.0, 1)), text
+    # A failure of the task itself is not the provider's: it must not be excused.
+    assert not provider_down(
+        CliRun(1, None, "error: cli: --output-schema is not supported", 1.0, 1)
+    )
+    assert not provider_down(CliRun(0, None, PLAN_GONE, 1.0, 1))
+    assert short_error(PLAN_GONE, 40).endswith("provider and try again.")
+    assert "\n" not in short_error(PLAN_GONE)
 
 
 def test_usage_finds_cost_and_tokens_wherever_they_are() -> None:

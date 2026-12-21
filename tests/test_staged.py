@@ -8,8 +8,12 @@ from typing import Any
 import pytest
 from crew_fakes import CODE_BUG, fake_tirion, shorten_timeout
 from test_crew_loop import Env
+from test_crew_tools import PLAN_GONE
 
 from crew import run_one, staged
+from crew.analyst import analyse
+from crew.codebase import deployed_copy
+from crew.tirion_cli import ProviderDownError
 from robot_code.controller import make_controller
 from simulator.config import SimConfig
 from simulator.engine import simulate
@@ -41,6 +45,11 @@ def _down(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
     return subprocess.CompletedProcess(cmd, 75, "", "provider unreachable")
 
 
+def _plan_gone(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+    """What tirion did on 2026-12-21: exit 1, saying the plan is gone."""
+    return subprocess.CompletedProcess(cmd, 1, "", PLAN_GONE)
+
+
 def test_each_step_runs_once_and_a_second_attempt_is_skipped_after_a_pass(env: Env) -> None:
     runner = fake_tirion(CODE_BUG, shorten_timeout)
     done = _all_steps(env, runner)
@@ -63,6 +72,29 @@ def test_a_failed_first_attempt_leads_to_a_second_that_builds_on_it(env: Env) ->
     assert "already applied" in brief and done["finish"]["outcome"] == "fix accepted"
 
 
+def test_a_spent_plan_is_recorded_as_provider_down_and_never_crashes_the_step(
+    env: Env, tmp_path: Path
+) -> None:
+    """The 2026-12-21 failure: tirion exited 1, and every workflow from incident_03 on crashed."""
+    with pytest.raises(ProviderDownError, match="plan is unavailable"):
+        analyse(
+            {"robot_ids": [1], "robots": []},
+            env.shift,
+            deployed_copy(tmp_path / "deployed"),
+            tmp_path / "out",
+            _plan_gone,
+        )
+    done = _all_steps(env, _plan_gone)
+    assert done["analyse"]["not_attempted"] == "provider down"
+    assert "This Claude plan is unavailable" in done["analyse"]["detail"]
+    assert done["attempt_1"]["skipped"] == "not attempted"
+    assert done["attempt_2"]["skipped"] == "not attempted"
+    assert done["finish"]["outcome"] == "not attempted: provider down"
+    summary = json.loads((env.settings.runs / "incident_99" / "summary.json").read_text())
+    assert "plan is unavailable" in summary["reason_detail"]
+    assert summary["model_cost_usd"] is None
+
+
 def test_an_unreachable_provider_means_not_attempted_and_the_loop_moves_on(env: Env) -> None:
     runner_calls: list[list[str]] = []
 
@@ -71,7 +103,7 @@ def test_an_unreachable_provider_means_not_attempted_and_the_loop_moves_on(env: 
         return _down(cmd)
 
     done = _all_steps(env, down)
-    assert done["analyse"] == {"step": "analyse", "not_attempted": "provider down"}
+    assert done["analyse"]["not_attempted"] == "provider down"
     assert done["attempt_1"]["skipped"] == "not attempted" and len(runner_calls) == 2
     assert done["finish"]["outcome"] == "not attempted: provider down"
 
@@ -90,7 +122,7 @@ def test_the_stop_flag_blocks_new_model_work_but_not_finished_work(
     flag.write_text("")
     monkeypatch.setenv(staged.STOP_FLAG_ENV, str(flag))
     done = _all_steps(env, fake_tirion(CODE_BUG, shorten_timeout))
-    assert done["analyse"] == {"step": "analyse", "not_attempted": "budget"}
+    assert done["analyse"]["not_attempted"] == "budget"
     assert done["finish"]["outcome"] == "not attempted: budget"
 
 

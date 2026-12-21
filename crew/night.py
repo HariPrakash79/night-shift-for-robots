@@ -27,12 +27,13 @@ from typing import Any, Protocol
 from crew import checker, codebase, tirion_home
 from crew.profile import PROFILE_PATH
 from crew.staged import NOT_ATTEMPTED, STOP_FLAG_ENV
-from crew.tirion_cli import binary
+from crew.tirion_cli import binary, short_error
 
 WORKFLOW = codebase.REPO / "crew" / "omega" / "incident_workflow.mjs"
 FAKE_TIRION = codebase.REPO / "crew" / "fake_tirion.py"
 OMEGA_CORE = Path.home() / "omega-examples" / "packages" / "core" / "dist" / "index.js"
 RESERVE_USD = 2.5  # the most one incident has cost so far is about $2.1
+REASON_CHARS = 160  # how much of a failure's reason the morning summary's table shows
 MAX_RESTARTS = 2
 STOP_FLAG = "STOP_MODEL_CALLS"
 HOLDOUT_INCIDENTS = ("incident_09", "incident_10", "incident_11", "incident_12")  # never tuned on
@@ -272,27 +273,41 @@ class Night:
             self.scans[arrival.name] = self.launcher.scan(arrival)
             self.results[arrival.name]["status"] = "scanning"
 
+    def _guard(self, name: str, what: str, work: Callable[[], None]) -> None:
+        """Do one incident's bookkeeping. Trouble with one incident must never end the night."""
+        try:
+            work()
+        except Exception as error:  # the type name leads, so a long path cannot crowd it out
+            reason = f"{type(error).__name__}: {short_error(str(error))}"
+            self.results[name].update(status=f"{what} failed", error_reason=reason)
+            self.log.event("runner_error", incident=name, step=what, error=reason)
+
     def _scans(self) -> None:
         for name, job in list(self.scans.items()):
             code = job.poll()
             if code is None:
                 continue
             del self.scans[name]
-            if code != 0:
-                self.results[name].update(status="scan failed", error=job.error())
-                self.log.event("scan_failed", incident=name, exit_code=code, error=job.error())
-                continue
-            report = json.loads(job.output().strip().splitlines()[-1])
-            self.results[name]["flagged"] = report["flagged"]
-            if not report["flagged"]:
-                self.results[name]["status"] = "clean"
-                self.log.event("clean", incident=name)
-                continue
-            lost = float(report.get("fleet_minutes_lost_above_usual") or 0.0)
-            heapq.heappush(self.queue, (-lost, self._seq, name))
-            self._seq += 1
-            self.results[name].update(status="queued", minutes_lost_above_usual=lost)
-            self.log.event("flagged", incident=name, minutes_lost_above_usual=lost)
+            self._guard(name, "scan", lambda n=name, j=job, c=code: self._scanned(n, j, c))
+
+    def _scanned(self, name: str, job: Job, code: int) -> None:
+        """Record what the Watcher found, and queue the shift if it was flagged."""
+        if code != 0:
+            reason = short_error(job.error())
+            self.results[name].update(status="scan failed", error_reason=reason)
+            self.log.event("scan_failed", incident=name, exit_code=code, error=reason)
+            return
+        report = json.loads(job.output().strip().splitlines()[-1])
+        self.results[name]["flagged"] = report["flagged"]
+        if not report["flagged"]:
+            self.results[name]["status"] = "clean"
+            self.log.event("clean", incident=name)
+            return
+        lost = float(report.get("fleet_minutes_lost_above_usual") or 0.0)
+        heapq.heappush(self.queue, (-lost, self._seq, name))
+        self._seq += 1
+        self.results[name].update(status="queued", minutes_lost_above_usual=lost)
+        self.log.event("flagged", incident=name, minutes_lost_above_usual=lost)
 
     def _dispatch(self, spent: float, *, out_of_time: bool) -> None:
         while self.queue and len(self.running) < self.cfg.max_parallel:
@@ -324,23 +339,32 @@ class Night:
             if code is None:
                 continue
             del self.running[name]
-            if code == 0:
-                summary = json.loads((self.cfg.runs / name / "summary.json").read_text("utf-8"))
-                self.results[name].update(
-                    status=summary["outcome"],
-                    cause=summary.get("cause"),
-                    needs_human=summary.get("needs_human", False),
-                    model_cost_usd=summary["model_cost_usd"],
-                    seconds=summary["total_seconds"],
-                )
-                self.log.event("workflow_finished", incident=name, outcome=summary["outcome"])
-            elif self.restarts.get(name, 0) < MAX_RESTARTS:
-                self.restarts[name] = self.restarts.get(name, 0) + 1
-                self.log.event("workflow_crashed_restarting", incident=name, error=job.error())
-                self.running[name] = self.launcher.workflow(self.by_name[name])
-            else:
-                self.results[name]["status"] = "workflow failed"
-                self.log.event("workflow_failed", incident=name, error=job.error())
+            self._guard(name, "workflow", lambda n=name, j=job, c=code: self._ended(n, j, c))
+
+    def _ended(self, name: str, job: Job, code: int) -> None:
+        """Record a finished workflow, or restart one that crashed for an unrecorded reason."""
+        if code == 0:
+            summary = json.loads((self.cfg.runs / name / "summary.json").read_text("utf-8"))
+            self.results[name].update(
+                status=summary["outcome"],
+                cause=summary.get("cause"),
+                needs_human=summary.get("needs_human", False),
+                model_cost_usd=summary["model_cost_usd"],
+                seconds=summary["total_seconds"],
+                error_reason=summary.get("reason_detail") or None,
+            )
+            self.log.event("workflow_finished", incident=name, outcome=summary["outcome"])
+            return
+        reason = short_error(job.error())
+        # A step that already wrote down why it stopped has nothing to gain from a restart.
+        recorded = (self.cfg.runs / name / NOT_ATTEMPTED).exists()
+        if not recorded and self.restarts.get(name, 0) < MAX_RESTARTS:
+            self.restarts[name] = self.restarts.get(name, 0) + 1
+            self.log.event("workflow_crashed_restarting", incident=name, error=reason)
+            self.running[name] = self.launcher.workflow(self.by_name[name])
+            return
+        self.results[name].update(status="workflow failed", error_reason=reason)
+        self.log.event("workflow_failed", incident=name, error=reason)
 
 
 def run_night(
@@ -375,9 +399,11 @@ def write_summary(cfg: NightConfig, results: dict[str, dict[str, Any]], log_path
     fixed = [n for n in flagged if str(results[n]["status"]).startswith("fix accepted")]
     human = [n for n in flagged if results[n].get("needs_human")]
     skipped = [n for n in flagged if str(results[n]["status"]).startswith("not attempted")]
+    broken = [n for n, r in results.items() if "failed" in str(r["status"])]
     rows = [
         f"| {n} | {r['kind']} | {int(r['arrived_s'] // 60)} min | {r.get('flagged', '-')} "
-        f"| {r.get('cause') or '-'} | {r['status']} | {r.get('model_cost_usd') or '-'} |"
+        f"| {r.get('cause') or '-'} | {r['status']} | {r.get('model_cost_usd') or '-'} "
+        f"| {str(r.get('error_reason') or '-')[-REASON_CHARS:]} |"
         for n, r in results.items()
     ]
     lines = [
@@ -386,11 +412,12 @@ def write_summary(cfg: NightConfig, results: dict[str, dict[str, Any]], log_path
         f"- Shifts arrived: {len(results)}; flagged: {len(flagged)}; fixes accepted: {len(fixed)}",
         f"- Flagged for a human (partial fixes): {', '.join(human) or 'none'}",
         f"- Not attempted: {', '.join(skipped) or 'none'}",
+        f"- Failed: {', '.join(broken) or 'none'} (each failure's reason is in the table)",
         f"- Model spend: ${spend(cfg.runs):.2f} of ${cfg.budget_usd:.2f} (tirion's estimate)",
         f"- Log: {events} events, hash chain {'intact' if ok else 'BROKEN'}; `{log_path.name}`",
         "",
-        "| Shift | Kind | Arrived | Flagged | Cause | Outcome | Model cost USD |",
-        "| --- | --- | --- | --- | --- | --- | --- |",
+        "| Shift | Kind | Arrived | Flagged | Cause | Outcome | Model cost USD | Reason |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- |",
         *rows,
         "",
         "The log lists every action the runner took and no input from a person. It is evidence,",
