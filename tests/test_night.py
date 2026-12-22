@@ -160,6 +160,36 @@ def test_a_workflow_is_only_started_if_its_worst_case_still_fits(tmp_path: Path)
     assert spend(cfg.runs) == 3.0 and not (cfg.out / night.STOP_FLAG).exists()
 
 
+def test_a_second_workflow_waits_while_memory_is_short(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = _config(tmp_path)
+    launcher = FakeLauncher(cfg, {"a": 5.0, "b": 1.0})
+    free = [night.MIN_FREE_MB - 1]
+    monkeypatch.setattr(night, "available_mb", lambda: free[0])
+    results = _night(cfg, launcher, _arrivals("a b"))
+    assert launcher.most_at_once == 1  # never two at once while memory was short
+    assert results["a"]["status"] == "fix accepted" and results["b"]["status"] == "fix accepted"
+    text = (cfg.out / "log.jsonl").read_text()
+    assert '"event": "memory"' in text and '"waiting": true' in text
+
+    free[0] = night.MIN_FREE_MB + 500  # with room again, two run side by side
+    roomy = _config(tmp_path, out=tmp_path / "roomy")
+    plenty = FakeLauncher(roomy, {"a": 5.0, "b": 1.0})
+    _night(roomy, plenty, _arrivals("a b"))
+    assert plenty.most_at_once == 2
+    monkeypatch.setattr(night, "available_mb", lambda: None)  # unknowable: do not block
+    unknown = _config(tmp_path, out=tmp_path / "unknown")
+    both = FakeLauncher(unknown, {"a": 5.0, "b": 1.0})
+    _night(unknown, both, _arrivals("a b"))
+    assert both.most_at_once == 2
+
+
+def test_the_machines_free_memory_is_read_from_proc(tmp_path: Path) -> None:
+    free = night.available_mb()
+    assert free is None or free > 0
+
+
 def test_a_crashed_workflow_is_restarted_up_to_twice(tmp_path: Path) -> None:
     cfg = _config(tmp_path)
     launcher = FakeLauncher(cfg, {"a": 1.0, "b": 1.0})

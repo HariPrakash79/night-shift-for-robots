@@ -34,6 +34,7 @@ WORKFLOW = codebase.REPO / "crew" / "omega" / "incident_workflow.mjs"
 FAKE_TIRION = codebase.REPO / "crew" / "fake_tirion.py"
 OMEGA_CORE = Path.home() / "omega-examples" / "packages" / "core" / "dist" / "index.js"
 RESERVE_USD = 2.5  # the most one incident has cost so far is about $2.1
+MIN_FREE_MB = 700  # a workflow's replay needs about 1 GB; do not start one into a full machine
 REASON_CHARS = 160  # how much of a failure's reason the morning summary's table shows
 MAX_RESTARTS = 2
 STOP_FLAG = "STOP_MODEL_CALLS"
@@ -229,6 +230,17 @@ class Launcher:
         return ProcJob(command, self.env, codebase.REPO, self._stem(arrival, "workflow"))
 
 
+def available_mb() -> int | None:
+    """Memory this machine could still hand out, or None where that is not knowable."""
+    try:
+        for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1]) // 1024
+    except OSError:
+        return None
+    return None
+
+
 def _mark_not_attempted(cfg: NightConfig, name: str, reason: str) -> None:
     out = cfg.runs / name
     out.mkdir(parents=True, exist_ok=True)
@@ -249,6 +261,7 @@ class Night:
         self.queue: list[tuple[float, int, str]] = []
         self.running: dict[str, Job] = {}
         self.restarts: dict[str, int] = {}
+        self.waiting_for_memory = False
         self.stopped = False
         self._seq = 0
 
@@ -323,6 +336,8 @@ class Night:
                 self._give_up("budget")
             elif not affordable:
                 return  # wait for a running workflow to finish and show its real cost
+            elif self.running and self._short_of_memory():
+                return  # one more replay now would push the machine into swap or an OOM kill
             else:
                 _, _, name = heapq.heappop(self.queue)
                 self.running[name] = self.launcher.workflow(self.by_name[name])
@@ -330,6 +345,15 @@ class Night:
                 self.log.event("workflow_started", incident=name, spent_usd=spent)
         if self.queue and (out_of_time or self.stopped):
             self._give_up("out of time" if out_of_time else "budget")
+
+    def _short_of_memory(self) -> bool:
+        """True while the machine has too little free memory to take another workflow."""
+        free = available_mb()
+        short = free is not None and free < MIN_FREE_MB
+        if short != self.waiting_for_memory:  # log the change, not every poll
+            self.waiting_for_memory = short
+            self.log.event("memory", free_mb=free, waiting=short, floor_mb=MIN_FREE_MB)
+        return short
 
     def _give_up(self, reason: str) -> None:
         while self.queue:
