@@ -6,6 +6,12 @@ A shift file "arrives" every interval (it is linked into an inbox). The Watcher 
 flagged shift joins a queue, ordered by the minutes lost above usual (worst first), and at most
 two Omega workflows run at once. Spending is read from the saved step costs: when it reaches the
 cap, new model work stops. Everything the runner does goes into a timestamped, hash-chained log.
+
+When a model call fails because the provider is unusable, the incident is put back on the queue
+and all model work pauses. After the wait the runner makes one small check call; it carries on
+once that works. Arrivals and their Watcher scans keep their schedule throughout. Arrivals stop
+after the window, queued incidents may run on, and whatever is still queued at the hard stop
+(09:30 local) is "not attempted: provider down".
 """
 
 import argparse
@@ -21,13 +27,13 @@ import time
 from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Protocol
 
 from crew import checker, codebase, tirion_home
 from crew.profile import PROFILE_PATH
-from crew.staged import NOT_ATTEMPTED, STOP_FLAG_ENV
+from crew.staged import NOT_ATTEMPTED, STOP_FLAG_ENV, clear_provider_down
 from crew.tirion_cli import binary, short_error
 
 WORKFLOW = codebase.REPO / "crew" / "omega" / "incident_workflow.mjs"
@@ -37,6 +43,9 @@ RESERVE_USD = 2.5  # the most one incident has cost so far is about $2.1
 MIN_FREE_MB = 700  # a workflow's replay needs about 1 GB; do not start one into a full machine
 REASON_CHARS = 160  # how much of a failure's reason the morning summary's table shows
 MAX_RESTARTS = 2
+PROVIDER_WAIT_S = 3600.0  # an hour between probes while the provider is unusable
+HARD_STOP_HOUR = 9.5  # 09:30 local: whatever is still queued then is not attempted
+PROBE_TIMEOUT_S = 300
 STOP_FLAG = "STOP_MODEL_CALLS"
 HOLDOUT_INCIDENTS = ("incident_09", "incident_10", "incident_11", "incident_12")  # never tuned on
 # Every problem type starts at shadow: the crew only proposes, a human decides.
@@ -77,6 +86,8 @@ class NightConfig:
     tirion_bin: str | None = None
     tirion_home: Path | None = None  # the nested tirion's own home; None uses the user's
     allow_holdout: bool = False  # the holdout incidents are off limits unless a run says otherwise
+    provider_wait_s: float = PROVIDER_WAIT_S
+    hard_stop_s: float | None = None  # None: work it out from the wall clock at the start
 
     @property
     def runs(self) -> Path:
@@ -100,6 +111,14 @@ def build_schedule(
             order.append(("healthy", healthy[h]))
             h += 1
     return [Arrival(path.stem, path, kind, n * interval_s) for n, (kind, path) in enumerate(order)]
+
+
+def seconds_until_hard_stop(now: datetime, hour: float = HARD_STOP_HOUR) -> float:
+    """Seconds from ``now`` to the next local time of day ``hour`` (9.5 means 09:30)."""
+    stop = now.replace(hour=int(hour), minute=round((hour % 1) * 60), second=0, microsecond=0)
+    if stop <= now:
+        stop += timedelta(days=1)
+    return (stop - now).total_seconds()
 
 
 def _digest(line: str) -> str:
@@ -229,6 +248,21 @@ class Launcher:
         command = ["node", str(WORKFLOW), str(arrival.path), str(self.cfg.runs / arrival.name)]
         return ProcJob(command, self.env, codebase.REPO, self._stem(arrival, "workflow"))
 
+    def probe(self) -> bool:
+        """One small model call: True when the provider works again."""
+        command = [sys.executable, "-B", "-m", "crew.tirion_home", "check", "--role", "analyst"]
+        if self.cfg.tirion_home:
+            command += ["--home", str(self.cfg.tirion_home)]
+        done = subprocess.run(
+            command,
+            cwd=codebase.REPO,
+            env=self.env,
+            capture_output=True,
+            timeout=PROBE_TIMEOUT_S,
+            check=False,
+        )
+        return done.returncode == 0
+
 
 def available_mb() -> int | None:
     """Memory this machine could still hand out, or None where that is not knowable."""
@@ -241,17 +275,27 @@ def available_mb() -> int | None:
     return None
 
 
-def _mark_not_attempted(cfg: NightConfig, name: str, reason: str) -> None:
+def _mark_not_attempted(cfg: NightConfig, name: str, reason: str, detail: str = "") -> None:
     out = cfg.runs / name
     out.mkdir(parents=True, exist_ok=True)
-    (out / NOT_ATTEMPTED).write_text(json.dumps({"reason": reason, "step": "queue"}) + "\n")
+    record = {"reason": reason, "step": "queue", "detail": detail}
+    (out / NOT_ATTEMPTED).write_text(json.dumps(record) + "\n")
 
 
 class Night:
     """The state of one night, advanced by ``tick``."""
 
-    def __init__(self, cfg: NightConfig, launcher: Any, arrivals: list[Arrival], log: NightLog):
+    def __init__(
+        self,
+        cfg: NightConfig,
+        launcher: Any,
+        arrivals: list[Arrival],
+        log: NightLog,
+        hard_stop_s: float = float("inf"),
+    ):
         self.cfg, self.launcher, self.log = cfg, launcher, log
+        self.hard_stop_s = hard_stop_s
+        self.paused: dict[str, Any] | None = None  # set while the provider is unusable
         self.pending = list(arrivals)
         self.by_name = {a.name: a for a in arrivals}
         self.results: dict[str, dict[str, Any]] = {
@@ -264,6 +308,7 @@ class Night:
         self.waiting_for_memory = False
         self.stopped = False
         self._seq = 0
+        self._now_s = 0.0
 
     @property
     def busy(self) -> bool:
@@ -272,14 +317,16 @@ class Night:
 
     def tick(self, now_s: float) -> None:
         """Do whatever is due at ``now_s`` seconds into the night."""
+        self._now_s = now_s
         self._arrivals(now_s)
-        self._scans()
+        self._scans()  # arrivals and their Watcher scans keep their schedule while paused
+        self._probe_provider(now_s)
         spent = spend(self.cfg.runs)
         if not self.stopped and spent >= self.cfg.budget_usd:
             self.stopped = True
             (self.cfg.out / STOP_FLAG).write_text("budget reached\n")
             self.log.event("budget_reached", spent_usd=spent, cap_usd=self.cfg.budget_usd)
-        self._dispatch(spent, out_of_time=now_s >= self.cfg.hours * 3600)
+        self._dispatch(spent, out_of_time=now_s >= self.hard_stop_s)
         self._finished()
 
     def _arrivals(self, now_s: float) -> None:
@@ -327,12 +374,47 @@ class Night:
         self.results[name].update(status="queued", minutes_lost_above_usual=lost)
         self.log.event("flagged", incident=name, minutes_lost_above_usual=lost)
 
+    def _pause_provider(self, name: str, message: str, now_s: float) -> None:
+        """Stop all model work, and try the provider again after the wait."""
+        if self.paused is not None:
+            self.paused["probe_at"] = min(self.paused["probe_at"], now_s + self.cfg.provider_wait_s)
+            return
+        self.paused = {
+            "message": message,
+            "started_s": now_s,
+            "probe_at": now_s + self.cfg.provider_wait_s,
+        }
+        self.log.event(
+            "provider_paused", incident=name, message=message, wait_s=self.cfg.provider_wait_s
+        )
+
+    def _probe_provider(self, now_s: float) -> None:
+        """When a pause is due a check, make one small call and carry on if it worked."""
+        if self.paused is None or now_s < self.paused["probe_at"]:
+            return
+        try:
+            back = bool(self.launcher.probe())
+        except Exception as error:
+            self.log.event(
+                "provider_probe_error", error=short_error(f"{type(error).__name__}: {error}")
+            )
+            back = False
+        if back:
+            self.log.event("provider_resumed", paused_s=round(now_s - self.paused["started_s"]))
+            self.paused = None
+            return
+        self.paused["probe_at"] = now_s + self.cfg.provider_wait_s
+        self.log.event("provider_still_down", wait_s=self.cfg.provider_wait_s)
+
     def _dispatch(self, spent: float, *, out_of_time: bool) -> None:
+        if out_of_time:
+            self._give_up(*self._stop_reason())
+            return
+        if self.paused is not None:
+            return  # no model work at all while the provider is unusable
         while self.queue and len(self.running) < self.cfg.max_parallel:
             affordable = spent + RESERVE_USD * (len(self.running) + 1) <= self.cfg.budget_usd
-            if out_of_time:
-                self._give_up("out of time")
-            elif self.stopped or (not affordable and not self.running):
+            if self.stopped or (not affordable and not self.running):
                 self._give_up("budget")
             elif not affordable:
                 return  # wait for a running workflow to finish and show its real cost
@@ -343,8 +425,13 @@ class Night:
                 self.running[name] = self.launcher.workflow(self.by_name[name])
                 self.results[name]["status"] = "running"
                 self.log.event("workflow_started", incident=name, spent_usd=spent)
-        if self.queue and (out_of_time or self.stopped):
-            self._give_up("out of time" if out_of_time else "budget")
+        if self.queue and self.stopped:
+            self._give_up("budget")
+
+    def _stop_reason(self) -> tuple[str, str]:
+        if self.paused is not None:
+            return "provider down", str(self.paused["message"])
+        return "out of time", ""
 
     def _short_of_memory(self) -> bool:
         """True while the machine has too little free memory to take another workflow."""
@@ -355,12 +442,14 @@ class Night:
             self.log.event("memory", free_mb=free, waiting=short, floor_mb=MIN_FREE_MB)
         return short
 
-    def _give_up(self, reason: str) -> None:
+    def _give_up(self, reason: str, detail: str = "") -> None:
         while self.queue:
             _, _, name = heapq.heappop(self.queue)
-            _mark_not_attempted(self.cfg, name, reason)
-            self.results[name]["status"] = f"not attempted: {reason}"
-            self.log.event("not_attempted", incident=name, reason=reason)
+            _mark_not_attempted(self.cfg, name, reason, detail)
+            self.results[name].update(
+                status=f"not attempted: {reason}", error_reason=detail or None
+            )
+            self.log.event("not_attempted", incident=name, reason=reason, detail=detail)
 
     def _finished(self) -> None:
         for name, job in list(self.running.items()):
@@ -374,6 +463,9 @@ class Night:
         """Record a finished workflow, or restart one that crashed for an unrecorded reason."""
         if code == 0:
             summary = json.loads((self.cfg.runs / name / "summary.json").read_text("utf-8"))
+            if str(summary["outcome"]).startswith("not attempted: provider down"):
+                self._requeue(name, str(summary.get("reason_detail") or "provider down"))
+                return
             self.results[name].update(
                 status=summary["outcome"],
                 cause=summary.get("cause"),
@@ -395,6 +487,21 @@ class Night:
         self.results[name].update(status="workflow failed", error_reason=reason)
         self.log.event("workflow_failed", incident=name, error=reason)
 
+    def _requeue(self, name: str, message: str) -> None:
+        """The provider, not this incident, is at fault: put it back and pause the model work."""
+        out = self.cfg.runs / name
+        for leftover in ("omega_done.json", "omega_checkpoint.json"):
+            (out / leftover).unlink(missing_ok=True)  # so the workflow runs again from its start
+        cleared = clear_provider_down(out)  # and so the refused steps are actually redone
+        lost = float(self.results[name].get("minutes_lost_above_usual") or 0.0)
+        heapq.heappush(self.queue, (-lost, self._seq, name))
+        self._seq += 1
+        self.results[name].update(status="queued (provider down)", error_reason=message)
+        self.log.event(
+            "requeued", incident=name, reason="provider down", detail=message, redo=cleared
+        )
+        self._pause_provider(name, message, self._now_s)
+
 
 def run_night(
     cfg: NightConfig,
@@ -405,20 +512,57 @@ def run_night(
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, dict[str, Any]]:
-    """Run until every arrival has been dealt with; return the result of each."""
+    """Run until every arrival has been dealt with; return the result of each.
+
+    Arrivals stop after ``cfg.hours``, but queued incidents may run on until the hard stop.
+    """
     started = clock()
     (cfg.out / STOP_FLAG).unlink(missing_ok=True)
+    hard_stop_s = cfg.hard_stop_s
+    if hard_stop_s is None:  # metadata only: the simulation never reads a clock
+        hard_stop_s = seconds_until_hard_stop(datetime.now().astimezone())
     log.event(
         "night_started", arrivals=len(arrivals), hours=cfg.hours, budget_usd=cfg.budget_usd,
         max_parallel=cfg.max_parallel, dry_run=cfg.dry_run, argv=sys.argv, pid=os.getpid(),
-        stdin_is_tty=sys.stdin.isatty(),
+        stdin_is_tty=sys.stdin.isatty(), hard_stop_s=round(hard_stop_s),
+        provider_wait_s=cfg.provider_wait_s,
     )  # fmt: skip
-    night = Night(cfg, launcher, arrivals, log)
+    night = Night(cfg, launcher, arrivals, log, hard_stop_s)
     while night.busy:
         night.tick(clock() - started)
         sleep(cfg.poll_s)
     log.event("night_finished", spent_usd=spend(cfg.runs), elapsed_s=round(clock() - started))
     return night.results
+
+
+def pauses_from_log(path: Path) -> list[dict[str, str]]:
+    """Every provider pause the log recorded, with its start, its end and the provider's words."""
+    found: list[dict[str, str]] = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        record = json.loads(line)
+        if record["event"] == "provider_paused":
+            found.append(
+                {"start": record["t"], "end": "", "message": str(record.get("message") or "")}
+            )
+        elif record["event"] == "provider_resumed" and found:
+            found[-1]["end"] = record["t"]
+    return found
+
+
+def _pause_lines(pauses: list[dict[str, str]]) -> list[str]:
+    if not pauses:
+        return ["- Provider pauses: none"]
+    return [
+        f"- Provider pauses: {len(pauses)}",
+        "",
+        "| Paused at | Back at | Provider's message |",
+        "| --- | --- | --- |",
+        *(
+            f"| {p['start']} | {p['end'] or 'still down at the hard stop'} "
+            f"| {p['message'][:REASON_CHARS] or '-'} |"
+            for p in pauses
+        ),
+    ]
 
 
 def _reason(result: dict[str, Any]) -> str:
@@ -452,6 +596,7 @@ def write_summary(cfg: NightConfig, results: dict[str, dict[str, Any]], log_path
         f"- Failed: {', '.join(broken) or 'none'} (each failure's reason is in the table)",
         f"- Model spend: ${spend(cfg.runs):.2f} of ${cfg.budget_usd:.2f} (tirion's estimate)",
         f"- Log: {events} events, hash chain {'intact' if ok else 'BROKEN'}; `{log_path.name}`",
+        *_pause_lines(pauses_from_log(log_path)),
         "",
         "| Shift | Kind | Arrived | Flagged | Cause | Outcome | Model cost USD | Reason |",
         "| --- | --- | --- | --- | --- | --- | --- | --- |",
@@ -542,6 +687,12 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--spec-dir", type=Path, default=Path.home() / "night-shift-replay")
     parser.add_argument("--dry-run", action="store_true", help="fake tirion, fake replays")
     parser.add_argument(
+        "--provider-wait-min",
+        type=float,
+        default=PROVIDER_WAIT_S / 60,
+        help="minutes to wait before checking an unusable provider again",
+    )
+    parser.add_argument(
         "--allow-holdout-incidents",
         action="store_true",
         help="let incidents 09-12 arrive; they are off limits by default",
@@ -563,6 +714,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         tirion_bin=str(FAKE_TIRION) if args.dry_run else None,
         tirion_home=None if args.dry_run else tirion_home.ensure(),
         allow_holdout=args.allow_holdout_incidents,
+        provider_wait_s=args.provider_wait_min * 60,
     )
     arrivals = build_schedule(
         _expand(args.incidents), _expand(args.healthy), cfg.interval_s, cfg.hours

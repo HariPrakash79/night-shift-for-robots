@@ -35,6 +35,34 @@ def _not_attempted(out: Path, reason: str, step: str, detail: str = "") -> dict[
     return {"step": step, "not_attempted": reason, "detail": detail}
 
 
+def clear_provider_down(out: Path) -> list[str]:
+    """Forget the steps that stopped because the provider was unusable, so a retry redoes them.
+
+    A finished step is skipped on a rerun, which is right for work that was actually done. A step
+    the provider refused did no work, so its saved record has to go or the retry just reads it
+    back. Returns the names of the steps that were cleared.
+    """
+    state = _json(out / "state.json") if (out / "state.json").exists() else {}
+    cleared: list[str] = []
+    for meta_path in sorted(out.glob("fix_*_meta.json")):
+        meta = _json(meta_path)
+        if not meta.get("provider_down"):
+            continue
+        number = meta_path.name.split("_")[1]
+        for name in (f"fix_{number}.json", f"fix_{number}.patch", f"verdict_{number}.json"):
+            (out / name).unlink(missing_ok=True)
+        meta_path.unlink(missing_ok=True)
+        for step in (f"fixer_{number}", f"checker_{number}"):
+            if state.pop(step, None) is not None:
+                cleared.append(step)
+    if not (out / "analysis.json").exists() and state.pop("analyst", None) is not None:
+        cleared.append("analyst")
+    if cleared:
+        _save(out / "state.json", state)
+    (out / NOT_ATTEMPTED).unlink(missing_ok=True)
+    return cleared
+
+
 def _model_work_done(step: str, out: Path) -> bool:
     name = "analysis.json" if step == "analyse" else f"fix_{step[-1]}_meta.json"
     return (out / name).exists()

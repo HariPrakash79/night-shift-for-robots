@@ -95,6 +95,45 @@ def test_a_spent_plan_is_recorded_as_provider_down_and_never_crashes_the_step(
     assert summary["model_cost_usd"] is None
 
 
+def test_clearing_a_provider_down_step_lets_a_retry_redo_it(tmp_path: Path) -> None:
+    state = {
+        "watcher": {"key": "w", "seconds": 1.0},
+        "analyst": {"key": "a", "seconds": 2.0},
+        "fixer_1": {"key": "f", "seconds": 3.0},
+        "checker_1": {"key": "c", "seconds": 4.0},
+    }
+    (tmp_path / "state.json").write_text(json.dumps(state))
+    (tmp_path / "analysis.json").write_text(json.dumps({"cause": "code_bug"}))
+    for name in ("fix_1.json", "fix_1.patch", "verdict_1.json", staged.NOT_ATTEMPTED):
+        (tmp_path / name).write_text("{}")
+    (tmp_path / "fix_1_meta.json").write_text(json.dumps({"exit_code": 1, "provider_down": True}))
+
+    assert sorted(staged.clear_provider_down(tmp_path)) == ["checker_1", "fixer_1"]
+    left = json.loads((tmp_path / "state.json").read_text())
+    assert sorted(left) == ["analyst", "watcher"]  # the work that really happened is kept
+    for gone in ("fix_1.json", "fix_1.patch", "fix_1_meta.json", "verdict_1.json"):
+        assert not (tmp_path / gone).exists(), gone
+    assert not (tmp_path / staged.NOT_ATTEMPTED).exists()
+    assert (tmp_path / "analysis.json").exists()
+
+
+def test_clearing_leaves_a_fix_that_the_provider_did_not_refuse(tmp_path: Path) -> None:
+    (tmp_path / "state.json").write_text(json.dumps({"fixer_1": {"key": "f", "seconds": 3.0}}))
+    (tmp_path / "fix_1_meta.json").write_text(json.dumps({"exit_code": 0, "provider_down": False}))
+    assert staged.clear_provider_down(tmp_path) == []
+    assert (tmp_path / "fix_1_meta.json").exists()
+    assert json.loads((tmp_path / "state.json").read_text()) == {
+        "fixer_1": {"key": "f", "seconds": 3.0}
+    }
+
+
+def test_clearing_forgets_an_analyst_step_that_saved_no_analysis(tmp_path: Path) -> None:
+    (tmp_path / "state.json").write_text(json.dumps({"analyst": {"key": "a", "seconds": 2.0}}))
+    assert staged.clear_provider_down(tmp_path) == ["analyst"]
+    assert json.loads((tmp_path / "state.json").read_text()) == {}
+    assert staged.clear_provider_down(tmp_path) == []  # nothing left to clear, and no error
+
+
 def test_an_unreachable_provider_means_not_attempted_and_the_loop_moves_on(env: Env) -> None:
     runner_calls: list[list[str]] = []
 

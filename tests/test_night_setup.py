@@ -53,19 +53,20 @@ def test_the_smoke_run_of_each_role_uses_that_roles_own_flags(tmp_path: Path) ->
             (folder / "hello.txt").write_text("ok")
             model = tirion_home.FIXER_MODEL
         body = {
-            "configured_model": model,
+            "configured_model": tirion_home.FIXER_MODEL,  # the profile default, for either role
             "permissions": {"mode": "fail-on-ask", "auto_approved": 0, "denied": 0},
         }
-        return subprocess.CompletedProcess(cmd, 0, json.dumps(body), "")
+        summary = f"tirion: completed in 9s - {model} - 10 input and 2 output tokens"
+        return subprocess.CompletedProcess(cmd, 0, json.dumps(body), summary)
 
     fixer = tirion_home.smoke(tmp_path / "home", good, role="fixer")
     assert fixer["no_card"] and fixer["did_the_work"] and fixer["model_matches"]
-    assert fixer["model"] == tirion_home.FIXER_MODEL
     assert seen[0][seen[0].index("--mode") + 1] == "build" and "--access" in seen[0]
 
     analyst = tirion_home.smoke(tmp_path / "home", good, role="analyst")
     assert analyst["no_card"] and analyst["did_the_work"] and analyst["model_matches"]
-    assert analyst["model"] == tirion_home.ANALYST_MODEL
+    # The profile default names sonnet for both roles, so only tirion's own line proves the model.
+    assert analyst["configured_default"] == tirion_home.FIXER_MODEL
     assert seen[1][seen[1].index("--mode") + 1] == "ask" and "--deny-tool" in seen[1]
 
 
@@ -78,7 +79,7 @@ def test_the_smoke_run_fails_when_work_is_missing_or_a_card_was_needed(tmp_path:
 
     result = tirion_home.smoke(tmp_path / "home", quiet)
     assert not result["no_card"] and not result["did_the_work"]
-    assert result["model"] is None and result["model_matches"] is None
+    assert result["configured_default"] is None and result["model_matches"] is None
     assert seen[0]["TIRION_HOME"] == str(tmp_path / "home")
 
     def asked(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:

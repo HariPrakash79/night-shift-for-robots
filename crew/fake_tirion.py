@@ -10,6 +10,9 @@ analysis; any other call is the Fixer and applies a canned fix in its working fo
   FAKE_TIRION_CAUSES        comma list; incident number N gets item N % len(list)
   FAKE_TIRION_DOWN_SOURCES  comma list of shift names whose calls exit 75 (provider unreachable)
   FAKE_TIRION_PLAN_GONE     comma list whose calls exit 1 the way a spent plan does
+  FAKE_TIRION_DOWN_FLAG     path; while it exists every ordinary call fails as a spent plan
+  FAKE_TIRION_DOWN_AFTER    source name; the flag is created once that source's analysis is done
+  FAKE_TIRION_HEAL_ON_PROBE 1: a probe call (a smoke_<role> folder) removes the flag and succeeds
 """
 
 import json
@@ -45,11 +48,24 @@ def _apply_fix(folder):
         controller.write_text(controller.read_text().replace('"2.0.0"', '"2.0.1"'))
 
 
+def _plan_gone():
+    print(
+        f"tirion: failed after 18s - no tool calls - session sess_{os.getpid():x}",
+        file=sys.stderr,
+    )
+    print(
+        "error: This Claude plan is unavailable. Check the session's provider and try again.",
+        file=sys.stderr,
+    )
+    sys.exit(1)
+
+
 def main():
     args = sys.argv[1:]
     analyst = "--output-last-message" in args
     role = "analyst" if analyst else "fixer"
     source = _source(args)
+    probe = "smoke_" in (_option(args, "--cd") or "")
     log = os.environ.get("FAKE_TIRION_LOG")
     if log:
         with open(log, "a", encoding="utf-8") as handle:
@@ -62,15 +78,13 @@ def main():
         sys.exit(75)
     gone = [s for s in os.environ.get("FAKE_TIRION_PLAN_GONE", "").split(",") if s]
     if source in gone:  # the shape of the real 2026-12-21 failure
-        print(
-            f"tirion: failed after 18s - no tool calls - session sess_{os.getpid():x}",
-            file=sys.stderr,
-        )
-        print(
-            "error: This Claude plan is unavailable. Check the session's provider and try again.",
-            file=sys.stderr,
-        )
-        sys.exit(1)
+        _plan_gone()
+    flag = os.environ.get("FAKE_TIRION_DOWN_FLAG")
+    if flag and Path(flag).exists():
+        if probe and os.environ.get("FAKE_TIRION_HEAL_ON_PROBE"):
+            Path(flag).unlink()  # the plan works again from this check onwards
+        else:
+            _plan_gone()
     if analyst:
         causes = [c for c in os.environ.get("FAKE_TIRION_CAUSES", "code_bug").split(",") if c]
         number = int("".join(c for c in source if c.isdigit()) or 0)
@@ -88,6 +102,10 @@ def main():
         Path(_option(args, "--output-last-message")).write_text(json.dumps(reply))
     else:
         _apply_fix(Path.cwd())
+    if flag and analyst and source == os.environ.get("FAKE_TIRION_DOWN_AFTER"):
+        Path(flag).touch()  # the provider goes down right after this source's analysis
+    model = "claude-haiku-5-5" if analyst else "claude-sonnet-5-5"  # the night's role models
+    print(f"tirion: completed in 1s - {model} - 10 input and 2 output tokens", file=sys.stderr)
     micros = int(os.environ.get("FAKE_TIRION_COST_MICROS", "250000"))
     result = {
         "schema_version": 1,

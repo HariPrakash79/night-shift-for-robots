@@ -2,6 +2,7 @@
 
 import json
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +42,16 @@ class FakeLauncher:
         self.active: set[str] = set()
         self.most_at_once = 0
         self.crashes: dict[str, int] = {}
+        self.down: set[str] = set()  # incidents whose workflow reports the provider unusable
+        self.probes = 0
+        self.heal_after = 1  # the provider comes back on this many checks
+
+    def probe(self) -> bool:
+        self.probes += 1
+        if self.probes >= self.heal_after:
+            self.down.clear()
+            return True
+        return False
 
     def scan(self, arrival: Arrival) -> FakeJob:
         report = {"flagged": arrival.name in self.flagged}
@@ -57,6 +68,17 @@ class FakeLauncher:
             self.active.discard(name)
             out = self.cfg.runs / name
             out.mkdir(parents=True, exist_ok=True)
+            if name in self.down:  # no model work happened, so no cost either
+                (out / night.NOT_ATTEMPTED).write_text(json.dumps({"reason": "provider down"}))
+                (out / "omega_done.json").write_text("{}")
+                summary = {
+                    "outcome": "not attempted: provider down",
+                    "reason_detail": PLAN_GONE_MESSAGE,
+                    "model_cost_usd": None,
+                    "total_seconds": 20.0,
+                }
+                (out / "summary.json").write_text(json.dumps(summary))
+                return
             meta = {"meta": {"usage": {"cost_usd": self.cost}}}
             (out / "analysis.json").write_text(json.dumps(meta))
             summary = {"outcome": "fix accepted", "cause": "code_bug", "model_cost_usd": self.cost}
@@ -68,10 +90,16 @@ class FakeLauncher:
         return FakeJob(2, done=finish)
 
 
+PLAN_GONE_MESSAGE = (
+    "provider unusable after 1 attempt(s), exit code 1: error: This Claude plan is unavailable."
+)
+
+
 def _config(tmp_path: Path, **changes: Any) -> NightConfig:
     base = {
         "out": tmp_path / "night", "work_root": tmp_path / "work", "spec_dir": tmp_path / "specs",
         "profile": tmp_path / "profile.json", "poll_s": 60.0,
+        "provider_wait_s": 120.0, "hard_stop_s": 86400.0,
     }  # fmt: skip
     return NightConfig(**{**base, **changes})
 
@@ -266,11 +294,104 @@ def test_a_failed_scan_is_recorded_and_the_night_goes_on(tmp_path: Path) -> None
     assert results["a"]["status"] == "scan failed" and results["b"]["status"] == "fix accepted"
 
 
-def test_nothing_new_starts_after_the_night_is_over(tmp_path: Path) -> None:
-    cfg = _config(tmp_path, hours=0.01, poll_s=100.0)  # 36 s long, polled every 100 s
+def test_nothing_new_starts_after_the_hard_stop(tmp_path: Path) -> None:
+    cfg = _config(tmp_path, hard_stop_s=36.0, poll_s=100.0)  # the stop falls inside the first poll
     launcher = FakeLauncher(cfg, {"a": 1.0})
     results = _night(cfg, launcher, _arrivals("a"))
     assert launcher.started == [] and results["a"]["status"] == "not attempted: out of time"
+
+
+def test_the_hard_stop_is_the_next_half_past_nine_in_the_morning() -> None:
+    evening = datetime(2026, 12, 21, 19, 30, tzinfo=UTC)
+    assert night.seconds_until_hard_stop(evening) == 14 * 3600
+    small_hours = datetime(2026, 12, 22, 3, 0, tzinfo=UTC)
+    assert night.seconds_until_hard_stop(small_hours) == 6.5 * 3600
+    just_after = datetime(2026, 12, 22, 9, 31, tzinfo=UTC)  # tomorrow's, not a stop in the past
+    assert night.seconds_until_hard_stop(just_after) == 24 * 3600 - 60
+
+
+def test_a_provider_that_goes_down_pauses_the_night_and_the_incident_is_retried(
+    tmp_path: Path,
+) -> None:
+    cfg = _config(tmp_path, provider_wait_s=120.0, poll_s=60.0)
+    launcher = FakeLauncher(cfg, {"a": 50.0, "b": 10.0})
+    launcher.down = {"b"}  # the provider goes down while the second incident is being fixed
+    results = _night(cfg, launcher, _arrivals("a b", at_s=0.0))
+    assert launcher.probes == 1  # one small check call brought it back
+    assert results["a"]["status"] == "fix accepted"
+    assert results["b"]["status"] == "fix accepted"  # retried after the provider came back
+    assert launcher.started.count("b") == 2 and launcher.started[0] == "a"  # costliest first
+    events = [json.loads(line) for line in (cfg.out / "log.jsonl").read_text().splitlines()]
+    names = [e["event"] for e in events]
+    assert "provider_paused" in names and "provider_resumed" in names and "requeued" in names
+    assert "not_attempted" not in names  # a down provider is not the incident's fault
+    paused = next(e for e in events if e["event"] == "provider_paused")
+    assert paused["message"] == PLAN_GONE_MESSAGE and paused["incident"] == "b"
+    # While paused the incident waits in the queue, and its own record is cleared for the retry.
+    assert not (cfg.runs / "b" / night.NOT_ATTEMPTED).exists()
+    assert not (cfg.runs / "b" / "omega_done.json").exists()
+
+
+def test_no_model_work_starts_while_the_provider_is_down(tmp_path: Path) -> None:
+    cfg = _config(tmp_path, provider_wait_s=600.0, poll_s=60.0)
+    launcher = FakeLauncher(cfg, {"a": 50.0, "b": 10.0, "c": 5.0})
+    launcher.down = {"a"}
+    launcher.heal_after = 3  # two checks say it is still down, the third brings it back
+    results = _night(cfg, launcher, _arrivals("a b c", at_s=0.0))
+    assert launcher.probes == 3
+    order = launcher.started
+    assert order[0] == "a" and order.count("a") == 2
+    # b and c only start once the provider is back, so after a's retry was queued again.
+    assert set(order[1:]) == {"a", "b", "c"} and all(
+        r["status"] == "fix accepted" for r in results.values()
+    )
+    text = (cfg.out / "log.jsonl").read_text()
+    assert text.count('"event": "provider_still_down"') == 2
+
+
+def test_a_provider_still_down_at_the_hard_stop_leaves_the_queue_not_attempted(
+    tmp_path: Path,
+) -> None:
+    cfg = _config(tmp_path, provider_wait_s=120.0, poll_s=60.0, hard_stop_s=600.0)
+    launcher = FakeLauncher(cfg, {"a": 50.0, "b": 10.0})
+    launcher.down = {"a", "b"}
+    launcher.heal_after = 99  # it never comes back tonight
+    results = _night(cfg, launcher, _arrivals("a b", at_s=0.0))
+    for name in ("a", "b"):
+        assert results[name]["status"] == "not attempted: provider down"
+        assert results[name]["error_reason"] == PLAN_GONE_MESSAGE
+        saved = json.loads((cfg.runs / name / night.NOT_ATTEMPTED).read_text())
+        assert saved["reason"] == "provider down" and saved["detail"] == PLAN_GONE_MESSAGE
+
+
+def test_the_morning_summary_lists_every_provider_pause(tmp_path: Path) -> None:
+    cfg = _config(tmp_path, provider_wait_s=120.0, poll_s=60.0)
+    launcher = FakeLauncher(cfg, {"a": 10.0})
+    launcher.down = {"a"}
+    results = _night(cfg, launcher, _arrivals("a"))
+    log = cfg.out / "log.jsonl"
+    pauses = night.pauses_from_log(log)
+    assert len(pauses) == 1 and pauses[0]["end"] >= pauses[0]["start"]
+    assert pauses[0]["message"] == PLAN_GONE_MESSAGE
+    text = night.write_summary(cfg, results, log).read_text()
+    assert "- Provider pauses: 1" in text and "| Paused at | Back at | Provider's message |" in text
+    assert PLAN_GONE_MESSAGE in text and "still down at the hard stop" not in text
+    NightLog(log).event("provider_paused", message="gone again")  # a pause with no end yet
+    assert "still down at the hard stop" in night.write_summary(cfg, results, log).read_text()
+
+
+def test_a_probe_that_raises_counts_as_still_down(tmp_path: Path) -> None:
+    cfg = _config(tmp_path, provider_wait_s=120.0, poll_s=60.0, hard_stop_s=400.0)
+    launcher = FakeLauncher(cfg, {"a": 10.0})
+    launcher.down = {"a"}
+
+    def boom() -> bool:
+        raise OSError("tirion is not on PATH")
+
+    launcher.probe = boom  # type: ignore[method-assign]
+    results = _night(cfg, launcher, _arrivals("a"))
+    assert results["a"]["status"] == "not attempted: provider down"
+    assert '"event": "provider_probe_error"' in (cfg.out / "log.jsonl").read_text()
 
 
 def test_the_morning_summary_names_every_shift(tmp_path: Path) -> None:

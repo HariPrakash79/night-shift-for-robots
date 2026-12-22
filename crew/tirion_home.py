@@ -123,12 +123,15 @@ def smoke(home: Path = HOME, runner: Any = None, role: str = "fixer") -> dict[st
         did_the_work = reply.is_file() and bool(reply.read_text(encoding="utf-8").strip())
     else:
         did_the_work = (folder / "hello.txt").is_file()
-    model = (run.result or {}).get("configured_model")
+    # The result's configured_model is the provider profile's default, not the model this role
+    # used, so take the model from tirion's own summary line instead.
+    wanted = ROLE_MODELS[role]
+    ran_the_right_model = wanted in run.stderr
     return {
         "role": role,
-        "model": model,
-        "expected_model": ROLE_MODELS[role],
-        "model_matches": None if model is None else model == ROLE_MODELS[role],
+        "configured_default": (run.result or {}).get("configured_model"),
+        "expected_model": wanted,
+        "model_matches": ran_the_right_model if run.stderr.strip() else None,
         "exit_code": run.exit_code,
         "did_the_work": did_the_work,
         "permissions": permissions,

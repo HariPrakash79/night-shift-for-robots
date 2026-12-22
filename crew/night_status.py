@@ -52,12 +52,17 @@ def report(run_dir: Path) -> str:
         if event["event"] in STATUS or event["event"] in ("workflow_finished", "not_attempted"):
             states[event["incident"]] = _status(event)
     intact, count = verify_log(log)
+    pauses = [e for e in events if e["event"] in ("provider_paused", "provider_resumed")]
+    provider = "working"
+    if pauses and pauses[-1]["event"] == "provider_paused":
+        provider = f"PAUSED since {pauses[-1]['t']}: {str(pauses[-1].get('message'))[:120]}"
     done = events[-1]["event"] == "night_finished"
     lines = [
         f"{run_dir.name}: {'finished' if done else 'running'}; started {begun['t']}",
         f"last event {events[-1]['t']}; {count} events; hash chain "
         f"{'intact' if intact else 'BROKEN'}",
         f"spend ${spend(run_dir / 'incidents'):.2f} of ${begun['budget_usd']:.2f}",
+        f"provider {provider}",
         "",
         *(f"  {name:<14} {state}" for name, state in states.items()),
         "",
