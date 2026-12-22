@@ -294,6 +294,53 @@ def test_a_failed_scan_is_recorded_and_the_night_goes_on(tmp_path: Path) -> None
     assert results["a"]["status"] == "scan failed" and results["b"]["status"] == "fix accepted"
 
 
+def test_the_runner_stays_up_for_the_whole_window_with_nothing_left_to_do(tmp_path: Path) -> None:
+    """The 2026-12-22 run stopped after 5h26m because its queue emptied; it must not again."""
+    cfg = _config(tmp_path, hours=6.0, poll_s=300.0)  # a six-hour window, polled every 5 minutes
+    launcher = FakeLauncher(cfg, {"a": 5.0})
+    clock = {"t": 0.0}
+
+    def sleep(seconds: float) -> None:
+        clock["t"] += seconds
+
+    log = NightLog(cfg.out / "log.jsonl")
+    results = run_night(cfg, launcher, _arrivals("a"), log, clock=lambda: clock["t"], sleep=sleep)
+    assert results["a"]["status"] == "fix accepted"  # the only work finished early
+    events = [json.loads(line) for line in (cfg.out / "log.jsonl").read_text().splitlines()]
+    done = next(e for e in events if e["event"] == "night_finished")
+    assert done["elapsed_s"] >= 6 * 3600  # at or after --hours, not when the queue emptied
+    beats = [e for e in events if e["event"] == "heartbeat"]
+    assert len(beats) == 23  # every quarter of an hour, up to the end of the window
+    assert [b["elapsed_s"] for b in beats[:3]] == [900, 1800, 2700]
+    assert beats[-1]["elapsed_s"] == 20700  # the last quarter-hour mark inside the window
+    assert beats[-1]["queued"] == 0 and beats[-1]["running"] == 0
+    assert beats[-1]["window_s"] == 21600 and beats[-1]["spent_usd"] == 1.0
+    assert events.index(done) > events.index(beats[-1])  # the heartbeats come first
+
+
+def test_the_window_is_cut_short_by_the_hard_stop(tmp_path: Path) -> None:
+    cfg = _config(tmp_path, hours=6.0, poll_s=300.0, hard_stop_s=1800.0)
+    launcher = FakeLauncher(cfg, {})
+    results = _night(cfg, launcher, _arrivals("quiet"))
+    assert results["quiet"]["status"] == "clean"
+    events = [json.loads(line) for line in (cfg.out / "log.jsonl").read_text().splitlines()]
+    done = next(e for e in events if e["event"] == "night_finished")
+    assert 1800 <= done["elapsed_s"] < 6 * 3600  # the hard stop fell first
+
+
+def test_a_healthy_shift_comes_round_again_to_fill_the_window() -> None:
+    incidents = [Path("i0.parquet")]
+    healthy = [Path("h0.parquet"), Path("h1.parquet")]
+    plan = night.build_schedule(incidents, healthy, 1800, 3)
+    assert [a.name for a in plan] == ["i0", "h0", "h1", "h0_r2", "h1_r2", "h0_r3"]
+    assert [a.kind for a in plan] == ["incident", *["healthy"] * 5]  # only healthy shifts repeat
+    assert [a.path.name for a in plan][3:] == ["h0.parquet", "h1.parquet", "h0.parquet"]
+    assert len({a.name for a in plan}) == len(plan)  # every arrival keeps its own folder
+    assert night.build_schedule(incidents, [], 1800, 3) == [
+        Arrival("i0", incidents[0], "incident", 0)
+    ]
+
+
 def test_nothing_new_starts_after_the_hard_stop(tmp_path: Path) -> None:
     cfg = _config(tmp_path, hard_stop_s=36.0, poll_s=100.0)  # the stop falls inside the first poll
     launcher = FakeLauncher(cfg, {"a": 1.0})
@@ -476,7 +523,9 @@ def test_the_command_line_builds_a_night_and_writes_the_summary(
     night.main([*args, "--healthy", "data/seeds/*.parquet", "--interval-min", "5"])
     cfg = seen["cfg"]
     assert cfg.out.name == "night_2030-01-02_dry" and cfg.interval_s == 300 and cfg.dry_run
-    assert [a.name for a in seen["arrivals"]] == ["incident_01", "shift_11"]
+    names = [a.name for a in seen["arrivals"]]
+    assert names[:3] == ["incident_01", "shift_11", "shift_11_r2"]  # the window is filled
+    assert len(names) == 12 and len(set(names)) == 12  # one hour at five-minute intervals
     assert "--dry-run" in seen["launcher"].common
     assert "night_2030-01-02_dry/morning_summary.md" in capsys.readouterr().out
     with pytest.raises(SystemExit, match="no Watcher profile"):

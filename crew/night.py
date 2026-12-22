@@ -43,6 +43,7 @@ RESERVE_USD = 2.5  # the most one incident has cost so far is about $2.1
 MIN_FREE_MB = 700  # a workflow's replay needs about 1 GB; do not start one into a full machine
 REASON_CHARS = 160  # how much of a failure's reason the morning summary's table shows
 MAX_RESTARTS = 2
+HEARTBEAT_S = 900.0  # a quarter of an hour: proof the runner is alive with nothing to do
 PROVIDER_WAIT_S = 3600.0  # an hour between probes while the provider is unusable
 HARD_STOP_HOUR = 9.5  # 09:30 local: whatever is still queued then is not attempted
 PROBE_TIMEOUT_S = 300
@@ -98,7 +99,11 @@ class NightConfig:
 def build_schedule(
     incidents: Sequence[Path], healthy: Sequence[Path], interval_s: float, hours: float
 ) -> list[Arrival]:
-    """Two incidents, then a healthy shift, and so on, one arrival per interval."""
+    """Two incidents, then a healthy shift, and so on, one arrival per interval.
+
+    Once the incidents run out the healthy shifts come round again, so the Watcher keeps
+    scanning on its normal schedule for the whole window.
+    """
     count = math.ceil(hours * 3600 / interval_s)
     order: list[tuple[str, Path]] = []
     i = h = 0
@@ -110,7 +115,18 @@ def build_schedule(
         if h < len(healthy) and len(order) < count:
             order.append(("healthy", healthy[h]))
             h += 1
-    return [Arrival(path.stem, path, kind, n * interval_s) for n, (kind, path) in enumerate(order)]
+    fill = 0
+    while len(order) < count and healthy:  # fill the rest of the window with healthy shifts
+        order.append(("healthy", healthy[fill % len(healthy)]))
+        fill += 1
+    seen: Counter[str] = Counter()
+    arrivals = []
+    for n, (kind, path) in enumerate(order):
+        seen[path.stem] += 1
+        again = seen[path.stem]
+        name = path.stem if again == 1 else f"{path.stem}_r{again}"
+        arrivals.append(Arrival(name, path, kind, n * interval_s))
+    return arrivals
 
 
 def seconds_until_hard_stop(now: datetime, hour: float = HARD_STOP_HOUR) -> float:
@@ -487,6 +503,12 @@ class Night:
         self.results[name].update(status="workflow failed", error_reason=reason)
         self.log.event("workflow_failed", incident=name, error=reason)
 
+    def wind_up(self, now_s: float) -> None:
+        """The last pass, at the hard stop: nothing more can start, so record what is left."""
+        self._now_s = now_s
+        self._scans()  # a scan that has just finished still gets its verdict written down
+        self._give_up(*self._stop_reason())
+
     def _requeue(self, name: str, message: str) -> None:
         """The provider, not this incident, is at fault: put it back and pause the model work."""
         out = self.cfg.runs / name
@@ -512,9 +534,12 @@ def run_night(
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, dict[str, Any]]:
-    """Run until every arrival has been dealt with; return the result of each.
+    """Run the night and return the result of each arrival.
 
-    Arrivals stop after ``cfg.hours``, but queued incidents may run on until the hard stop.
+    The runner stays up for the whole ``cfg.hours`` window even with nothing left to do: the
+    Watcher keeps scanning the arrivals that are still to come and a heartbeat is logged every
+    quarter of an hour. Work queued by the end of the window may run on until the hard stop,
+    which also cuts the window short if it falls first.
     """
     started = clock()
     (cfg.out / STOP_FLAG).unlink(missing_ok=True)
@@ -528,10 +553,27 @@ def run_night(
         provider_wait_s=cfg.provider_wait_s,
     )  # fmt: skip
     night = Night(cfg, launcher, arrivals, log, hard_stop_s)
-    while night.busy:
-        night.tick(clock() - started)
+    window_s = cfg.hours * 3600
+    beat_at = HEARTBEAT_S
+    now_s = clock() - started
+    while (night.busy or now_s < window_s) and now_s < hard_stop_s:
+        night.tick(now_s)
+        if now_s >= beat_at:
+            log.event(
+                "heartbeat",
+                elapsed_s=round(now_s),
+                window_s=round(window_s),
+                to_arrive=len(night.pending),
+                scanning=len(night.scans),
+                queued=len(night.queue),
+                running=len(night.running),
+                spent_usd=spend(cfg.runs),
+            )
+            beat_at += HEARTBEAT_S * (1 + (now_s - beat_at) // HEARTBEAT_S)
         sleep(cfg.poll_s)
-    log.event("night_finished", spent_usd=spend(cfg.runs), elapsed_s=round(clock() - started))
+        now_s = clock() - started
+    night.wind_up(now_s)
+    log.event("night_finished", spent_usd=spend(cfg.runs), elapsed_s=round(now_s))
     return night.results
 
 
