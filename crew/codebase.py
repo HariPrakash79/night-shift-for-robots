@@ -39,20 +39,25 @@ def deployed_copy(dest: Path, ref: str = CODE_REF, repo: Path = REPO) -> Path:
 
 
 def full_tree(dest: Path, ref: str = CODE_REF, repo: Path = REPO) -> Path:
-    """The whole project at ``ref``, for replays and the existing tests.
+    """A project to replay in and run the tests against: this branch, with ``ref``'s robot_code.
 
-    The crew's own tools are overlaid from the working tree: ``ref`` is the code on the
-    fleet and need not carry the tools that replay it.
+    Only ``robot_code`` comes from ``ref``, the release on the fleet. The simulator, the crew's
+    own tools and the tests come from this branch, and the folders being edited are overlaid from
+    the working tree, so the tests always match the code they were written for. A tree mixing
+    this branch's tools with another branch's tests fails tests for no fault of the robot code.
     """
     if dest.exists():
         shutil.rmtree(dest)
-    archive(ref, ["."], dest, repo)
-    shutil.copytree(
-        repo / "crew",
-        dest / "crew",
-        dirs_exist_ok=True,
-        ignore=shutil.ignore_patterns("__pycache__"),
-    )
+    archive("HEAD", ["."], dest, repo)
+    shutil.rmtree(dest / "robot_code")
+    archive(ref, ["robot_code"], dest, repo)
+    for folder in ("crew", "tests"):
+        shutil.copytree(
+            repo / folder,
+            dest / folder,
+            dirs_exist_ok=True,
+            ignore=shutil.ignore_patterns("__pycache__"),
+        )
     return dest
 
 

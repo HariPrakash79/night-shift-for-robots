@@ -114,6 +114,19 @@ def test_the_full_tree_has_the_deployed_code_and_the_current_crew_tools_but_no_h
 ) -> None:
     tree = codebase.full_tree(tmp_path / "tree")
     assert (tree / "crew" / "checker.py").is_file() and not (tree / ".git").exists()
+    # The tools and the tests come from the working tree, so they always match each other.
+    for folder in ("crew", "tests"):
+        for path in sorted((REPO / folder).rglob("*.py")):
+            if "__pycache__" in path.parts:
+                continue
+            mine = tree / path.relative_to(REPO)
+            assert mine.is_file() and mine.read_bytes() == path.read_bytes(), mine
+    # Only robot_code comes from the release on the fleet.
+    deployed = codebase.deployed_copy(tmp_path / "deployed")
+    assert (tree / "robot_code" / "drive.py").read_bytes() == (
+        deployed / "robot_code" / "drive.py"
+    ).read_bytes()
+    assert (tree / "simulator" / "scenario.py").is_file()  # the replay needs the whole simulator
 
 
 RAW = {
