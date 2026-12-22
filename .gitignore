@@ -11,6 +11,7 @@ __pycache__/
 .ruff_cache/
 .coverage
 coverage.xml
+.env.sonar.local
 
 # Local setup downloads and a stray folder created by a Windows-style path
 .setup-downloads/
