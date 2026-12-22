@@ -37,7 +37,8 @@ def test_each_role_has_its_own_model_and_the_settings_name_both(tmp_path: Path) 
     assert 'ask = "night-analyst"' in text and 'build = "night-fixer"' in text
     assert f'base_model = "{tirion_home.ANALYST_MODEL}"' in text
     assert f'base_model = "{tirion_home.FIXER_MODEL}"' in text
-    assert text.count('reasoning_effort = "medium"') == 2  # normal effort for both
+    assert 'reasoning_effort = "medium"' in text  # the Analyst, on the smallest model
+    assert 'reasoning_effort = "high"' in text  # the Fixer: its one-minute turns were too thin
 
 
 def test_the_smoke_run_of_each_role_uses_that_roles_own_flags(tmp_path: Path) -> None:

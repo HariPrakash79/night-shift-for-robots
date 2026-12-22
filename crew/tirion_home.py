@@ -41,7 +41,7 @@ reasoning_effort = "medium"
 [model_profiles.night-fixer]
 base_model = "claude-sonnet-5-5"
 provider_profile = "claude-plan"
-reasoning_effort = "medium"
+reasoning_effort = "high"
 
 [roles]
 ask = "night-analyst"
@@ -54,7 +54,7 @@ selection_version = 1
 # The Analyst runs with --mode ask and the Fixer in build mode, so each role's profile picks its
 # model. The Checker uses no model at all.
 ANALYST_MODEL = "claude-haiku-5-5"  # the smallest family the plan offers
-FIXER_MODEL = "claude-sonnet-5-5"  # mid-tier at normal (medium) effort
+FIXER_MODEL = "claude-sonnet-5-5"  # mid-tier, at high effort: its one-minute turns were too thin
 ROLE_MODELS = {"analyst": ANALYST_MODEL, "fixer": FIXER_MODEL}
 FIXER_SMOKE_PROMPT = (
     "Create a file named hello.txt in the current folder containing the single word ok. "

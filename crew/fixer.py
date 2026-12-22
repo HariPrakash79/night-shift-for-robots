@@ -57,6 +57,7 @@ def write_brief(
     analysis: dict[str, Any],
     previous: dict[str, Any] | None,
     previous_patch: str | None = None,
+    can_self_check: bool = False,
 ) -> str:
     """The text of incident.md."""
     evidence = analysis["evidence"]
@@ -78,9 +79,6 @@ Window: {incident["time_window"]["start_s"]} s to {incident["time_window"]["end_
 
 ## Rules
 - Edit only files under `robot_code/`. Anything changed elsewhere voids the attempt.
-- Run `./check_fix` here whenever you want to measure your change. It replays the shift and
-  prints one line, `excess removed: X%`. Higher is better; a passing fix is near 100%. It takes
-  about a minute and tells you nothing about the shift's settings.
 - Everything you need is in this folder. Reading or listing anything outside it is refused
   and ends the run.
 - `robot_code/` talks to the simulator only through `simulator/interface.py`; read it for
@@ -89,6 +87,13 @@ Window: {incident["time_window"]["start_s"]} s to {incident["time_window"]["end_
 - Make the smallest change that removes the cause. Keep behaviour that is not at fault.
 - Change the `SOFTWARE_VERSION` string in `robot_code/controller.py` to `2.0.1`.
 - Reply with two sentences: what was wrong and what you changed.
+"""
+    if can_self_check:
+        text += """
+## Measuring your change
+Run `./check_fix` here whenever you want to. It replays the shift and prints one line,
+`excess removed: X%`. Higher is better; a passing fix is near 100%. It takes about a minute and
+tells you nothing about the shift's settings.
 """
     if previous is not None:
         if previous_patch:
@@ -140,7 +145,10 @@ def run_fix(
     ignore = shutil.ignore_patterns("__pycache__", ".tirion", ".pytest_cache")
     shutil.copytree(base or deployed, folder, ignore=ignore)
     (folder / codebase.BRIEF).write_text(
-        write_brief(incident, analysis, previous_verdict, previous_patch), encoding="utf-8"
+        write_brief(
+            incident, analysis, previous_verdict, previous_patch, self_check_token is not None
+        ),
+        encoding="utf-8",
     )
     if self_check_token is not None:
         self_check.install_wrapper(folder, self_check_token)

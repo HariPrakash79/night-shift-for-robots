@@ -57,6 +57,9 @@ class Settings:
     tests: Callable[[Path], dict[str, Any]] = checker.run_tests
     scenarios: int = checker.SCENARIOS
     frozen_path: Path | None = checker.FROZEN_PATH  # None skips the frozen-settings check
+    # The Fixer's own check_fix command writes outside its workspace, which a workspace-access
+    # session must ask about; under fail-on-ask that ends the attempt. Off until it writes inside.
+    self_check: bool = False
 
 
 class Loop:
@@ -199,7 +202,7 @@ class Pipeline:
 
         def fix() -> dict[str, Any]:
             token = None
-            if spec_path.is_file():  # the Fixer's own "excess removed" command
+            if self.cfg.self_check and spec_path.is_file():  # its own "excess removed" command
                 token = self_check.write_token(
                     work, incident, spec_path, self.cfg.ref, self.cfg.profile_path
                 )
