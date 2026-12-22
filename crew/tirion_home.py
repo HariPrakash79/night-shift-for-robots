@@ -30,18 +30,23 @@ access = "workspace"
 uploads_enabled = false
 
 [provider_profiles.claude-plan]
-default_build_base_model = "claude-opus-5-5"
+default_build_base_model = "claude-sonnet-5-5"
 service = "claude_code"
 
-[model_profiles.claude-opus-5]
-base_model = "claude-opus-5"
+[model_profiles.night-mid-tier]
+base_model = "claude-sonnet-5-5"
 provider_profile = "claude-plan"
-reasoning_effort = "high"
+reasoning_effort = "medium"
 
 [roles]
-build = "claude-opus-5"
+build = "night-mid-tier"
+ask = "night-mid-tier"
+plan = "night-mid-tier"
+orchestrate = "night-mid-tier"
+freehand = "night-mid-tier"
 selection_version = 1
 """
+MID_TIER_MODEL = "claude-sonnet-5-5"  # the Analyst and the Fixer; the Checker uses no model
 SMOKE_PROMPT = (
     "Create a file named hello.txt in the current folder containing the single word ok. "
     "Then reply with the word done."
@@ -54,12 +59,15 @@ def settings_file(home: Path) -> Path:
     return home / "config" / "user-settings.toml"
 
 
-def ensure(home: Path = HOME) -> Path:
-    """Create the home and its settings if they are missing; never overwrite them."""
+def ensure(home: Path = HOME, force: bool = False) -> Path:
+    """Create the home and its settings if they are missing.
+
+    An existing file is left alone unless ``force``, so a hand edit survives a night run.
+    """
     path = settings_file(home)
     path.parent.mkdir(parents=True, exist_ok=True)
     home.chmod(0o700)
-    if not path.exists():
+    if force or not path.exists():
         path.write_text(SETTINGS, encoding="utf-8")
         path.chmod(0o600)
     return home
@@ -100,9 +108,10 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Set up or test the night's Tirion home.")
     parser.add_argument("action", choices=["setup", "check"])
     parser.add_argument("--home", type=Path, default=HOME)
+    parser.add_argument("--force", action="store_true", help="rewrite the settings file")
     args = parser.parse_args(argv)
     if args.action == "setup":
-        print(f"tirion home ready at {ensure(args.home)}")
+        print(f"tirion home ready at {ensure(args.home, args.force)}")
         return
     result = smoke(args.home)
     print(json.dumps(result, indent=2))
