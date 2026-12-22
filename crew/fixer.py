@@ -147,6 +147,7 @@ def run_fix(
     args = [
         "--prompt", f"@{codebase.BRIEF}",
         "--cd", str(folder),
+        "--mode", "build",  # the build role picks the Fixer's model; the Analyst asks
         "--access", "workspace",
         "--timeout", str(TIMEOUT_S),
         "--prompt-permission-mode", "fail-on-ask",

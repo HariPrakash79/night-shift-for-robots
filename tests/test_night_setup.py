@@ -30,19 +30,55 @@ def test_the_home_holds_model_settings_only_and_is_never_overwritten(tmp_path: P
     tirion_home.main(["setup", "--home", str(home)])
 
 
-def test_the_smoke_run_passes_only_if_the_file_is_written_and_nothing_was_denied(
-    tmp_path: Path,
-) -> None:
-    seen: list[dict[str, str]] = []
+def test_each_role_has_its_own_model_and_the_settings_name_both(tmp_path: Path) -> None:
+    text = tirion_home.settings_file(tirion_home.ensure(tmp_path / "home")).read_text()
+    assert tirion_home.ANALYST_MODEL == "claude-haiku-5-5"  # the smallest family on the plan
+    assert tirion_home.FIXER_MODEL == "claude-sonnet-5-5"
+    assert 'ask = "night-analyst"' in text and 'build = "night-fixer"' in text
+    assert f'base_model = "{tirion_home.ANALYST_MODEL}"' in text
+    assert f'base_model = "{tirion_home.FIXER_MODEL}"' in text
+    assert text.count('reasoning_effort = "medium"') == 2  # normal effort for both
+
+
+def test_the_smoke_run_of_each_role_uses_that_roles_own_flags(tmp_path: Path) -> None:
+    seen: list[list[str]] = []
 
     def good(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
-        seen.append(kwargs["env"])
-        (Path(kwargs["cwd"]) / "hello.txt").write_text("ok")
-        body = {"permissions": {"mode": "fail-on-ask", "auto_approved": 0, "denied": 0}}
+        seen.append(cmd)
+        folder = Path(kwargs["cwd"])
+        if "--mode" in cmd and cmd[cmd.index("--mode") + 1] == "ask":
+            Path(cmd[cmd.index("--output-last-message") + 1]).write_text('{"cause": "code_bug"}')
+            model = tirion_home.ANALYST_MODEL
+        else:
+            (folder / "hello.txt").write_text("ok")
+            model = tirion_home.FIXER_MODEL
+        body = {
+            "configured_model": model,
+            "permissions": {"mode": "fail-on-ask", "auto_approved": 0, "denied": 0},
+        }
         return subprocess.CompletedProcess(cmd, 0, json.dumps(body), "")
 
-    result = tirion_home.smoke(tmp_path / "home", good)
-    assert result["no_card"] and result["wrote_the_file"]
+    fixer = tirion_home.smoke(tmp_path / "home", good, role="fixer")
+    assert fixer["no_card"] and fixer["did_the_work"] and fixer["model_matches"]
+    assert fixer["model"] == tirion_home.FIXER_MODEL
+    assert seen[0][seen[0].index("--mode") + 1] == "build" and "--access" in seen[0]
+
+    analyst = tirion_home.smoke(tmp_path / "home", good, role="analyst")
+    assert analyst["no_card"] and analyst["did_the_work"] and analyst["model_matches"]
+    assert analyst["model"] == tirion_home.ANALYST_MODEL
+    assert seen[1][seen[1].index("--mode") + 1] == "ask" and "--deny-tool" in seen[1]
+
+
+def test_the_smoke_run_fails_when_work_is_missing_or_a_card_was_needed(tmp_path: Path) -> None:
+    seen: list[dict[str, str]] = []
+
+    def quiet(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        seen.append(kwargs["env"])  # exits 0 but writes nothing
+        return subprocess.CompletedProcess(cmd, 0, "{}", "")
+
+    result = tirion_home.smoke(tmp_path / "home", quiet)
+    assert not result["no_card"] and not result["did_the_work"]
+    assert result["model"] is None and result["model_matches"] is None
     assert seen[0]["TIRION_HOME"] == str(tmp_path / "home")
 
     def asked(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
@@ -55,10 +91,23 @@ def test_the_smoke_run_passes_only_if_the_file_is_written_and_nothing_was_denied
 def test_the_smoke_command_exits_nonzero_when_a_card_was_needed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(tirion_home, "smoke", lambda home: {"no_card": True})
+    checked: list[str] = []
+
+    def fine(home: Path, role: str = "fixer") -> dict[str, Any]:
+        checked.append(role)
+        return {"no_card": True, "model_matches": True}
+
+    monkeypatch.setattr(tirion_home, "smoke", fine)
     tirion_home.main(["check", "--home", str(tmp_path)])
     assert '"no_card": true' in capsys.readouterr().out
-    monkeypatch.setattr(tirion_home, "smoke", lambda home: {"no_card": False})
+    assert checked == ["analyst", "fixer"]  # one check per model by default
+    monkeypatch.setattr(
+        tirion_home, "smoke", lambda home, role="fixer": {"no_card": True, "model_matches": False}
+    )
+    with pytest.raises(SystemExit):  # the right model must actually have run
+        tirion_home.main(["check", "--home", str(tmp_path), "--role", "analyst"])
+    capsys.readouterr()
+    monkeypatch.setattr(tirion_home, "smoke", lambda home, role="fixer": {"no_card": False})
     with pytest.raises(SystemExit):
         tirion_home.main(["check", "--home", str(tmp_path)])
 
