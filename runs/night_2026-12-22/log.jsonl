@@ -1,0 +1,32 @@
+{"argv": ["/mnt/d/MSDS/Night Shift Hackathon/crew/night.py", "--hours", "6", "--interval-min", "45", "--budget", "20", "--allow-holdout-incidents", "--incidents", "data/incidents/incident_09.parquet", "data/incidents/incident_10.parquet", "data/incidents/incident_11.parquet", "data/incidents/incident_12.parquet", "data/incidents/incident_01.parquet", "data/incidents/incident_07.parquet", "--healthy", "data/seeds/shift_13.parquet", "data/seeds/shift_14.parquet"], "arrivals": 8, "budget_usd": 20.0, "dry_run": false, "event": "night_started", "hard_stop_s": 30970, "hours": 6.0, "max_parallel": 2, "pid": 108437, "prev": "genesis", "provider_wait_s": 3600.0, "seq": 0, "stdin_is_tty": true, "t": "2026-12-22T08:53:49+00:00"}
+{"event": "arrived", "file": "data/incidents/incident_09.parquet", "incident": "incident_09", "kind": "incident", "prev": "23c42eca811485da", "seq": 1, "t": "2026-12-22T08:53:49+00:00"}
+{"event": "flagged", "incident": "incident_09", "minutes_lost_above_usual": 130.2, "prev": "18c12c7a7eb1a6b0", "seq": 2, "t": "2026-12-22T08:54:02+00:00"}
+{"event": "workflow_started", "incident": "incident_09", "prev": "942818f953050be2", "seq": 3, "spent_usd": 0, "t": "2026-12-22T08:54:03+00:00"}
+{"event": "workflow_finished", "incident": "incident_09", "outcome": "no fix attempted (worn_part)", "prev": "634b9e87d84a9b77", "seq": 4, "t": "2026-12-22T08:57:17+00:00"}
+{"event": "arrived", "file": "data/incidents/incident_10.parquet", "incident": "incident_10", "kind": "incident", "prev": "a1b26d67a71e1a5a", "seq": 5, "t": "2026-12-22T09:43:01+00:00"}
+{"event": "flagged", "incident": "incident_10", "minutes_lost_above_usual": 447.667, "prev": "5fb2657233de7fe0", "seq": 6, "t": "2026-12-22T09:43:14+00:00"}
+{"event": "workflow_started", "incident": "incident_10", "prev": "40eb005a857e1550", "seq": 7, "spent_usd": 0.005205, "t": "2026-12-22T09:43:14+00:00"}
+{"event": "workflow_finished", "incident": "incident_10", "outcome": "no fix accepted", "prev": "dee36325dfeaaeb5", "seq": 8, "t": "2026-12-22T09:59:21+00:00"}
+{"event": "arrived", "file": "data/seeds/shift_13.parquet", "incident": "shift_13", "kind": "healthy", "prev": "b94409256febb6fe", "seq": 9, "t": "2026-12-22T10:32:12+00:00"}
+{"event": "clean", "incident": "shift_13", "prev": "bc12872a61226b49", "seq": 10, "t": "2026-12-22T10:32:22+00:00"}
+{"event": "arrived", "file": "data/incidents/incident_11.parquet", "incident": "incident_11", "kind": "incident", "prev": "a142bbf8e9256586", "seq": 11, "t": "2026-12-22T11:21:27+00:00"}
+{"event": "flagged", "incident": "incident_11", "minutes_lost_above_usual": 495.05, "prev": "79787c0eac31f5f4", "seq": 12, "t": "2026-12-22T11:21:37+00:00"}
+{"event": "workflow_started", "incident": "incident_11", "prev": "f94d6b6f1208003d", "seq": 13, "spent_usd": 0.199522, "t": "2026-12-22T11:21:37+00:00"}
+{"event": "workflow_finished", "incident": "incident_11", "outcome": "no fix attempted (worn_part)", "prev": "b5939230d472f15c", "seq": 14, "t": "2026-12-22T11:25:06+00:00"}
+{"event": "arrived", "file": "data/incidents/incident_12.parquet", "incident": "incident_12", "kind": "incident", "prev": "75203dc57f71ee18", "seq": 15, "t": "2026-12-22T12:08:56+00:00"}
+{"event": "flagged", "incident": "incident_12", "minutes_lost_above_usual": 2800.133, "prev": "253d9bd2cd2e615f", "seq": 16, "t": "2026-12-22T12:09:06+00:00"}
+{"event": "workflow_started", "incident": "incident_12", "prev": "063f9bb747547145", "seq": 17, "spent_usd": 0.205084, "t": "2026-12-22T12:09:06+00:00"}
+{"event": "workflow_finished", "incident": "incident_12", "outcome": "no fix accepted", "prev": "91524c0f52ada866", "seq": 18, "t": "2026-12-22T12:22:25+00:00"}
+{"event": "arrived", "file": "data/seeds/shift_14.parquet", "incident": "shift_14", "kind": "healthy", "prev": "3a9d09f9c38c0664", "seq": 19, "t": "2026-12-22T12:53:59+00:00"}
+{"event": "flagged", "incident": "shift_14", "minutes_lost_above_usual": 165.267, "prev": "59f2520b86c8811f", "seq": 20, "t": "2026-12-22T12:54:09+00:00"}
+{"event": "workflow_started", "incident": "shift_14", "prev": "d956511719fefc95", "seq": 21, "spent_usd": 0.405448, "t": "2026-12-22T12:54:09+00:00"}
+{"event": "workflow_finished", "incident": "shift_14", "outcome": "no fix attempted (false_alarm)", "prev": "874be5fa6364c0e6", "seq": 22, "t": "2026-12-22T12:55:41+00:00"}
+{"event": "arrived", "file": "data/incidents/incident_01.parquet", "incident": "incident_01", "kind": "incident", "prev": "c1086efcfce07bdc", "seq": 23, "t": "2026-12-22T13:38:59+00:00"}
+{"event": "flagged", "incident": "incident_01", "minutes_lost_above_usual": 377.8, "prev": "2627cf178b29947f", "seq": 24, "t": "2026-12-22T13:39:09+00:00"}
+{"event": "workflow_started", "incident": "incident_01", "prev": "31ce172dad3969fe", "seq": 25, "spent_usd": 0.409086, "t": "2026-12-22T13:39:09+00:00"}
+{"event": "workflow_finished", "incident": "incident_01", "outcome": "no fix accepted", "prev": "8b84389ee9c3af4e", "seq": 26, "t": "2026-12-22T13:45:14+00:00"}
+{"event": "arrived", "file": "data/incidents/incident_07.parquet", "incident": "incident_07", "kind": "incident", "prev": "7137ff0ea290ea59", "seq": 27, "t": "2026-12-22T14:23:56+00:00"}
+{"event": "flagged", "incident": "incident_07", "minutes_lost_above_usual": 1050.95, "prev": "745ec709bc0640a4", "seq": 28, "t": "2026-12-22T14:24:06+00:00"}
+{"event": "workflow_started", "incident": "incident_07", "prev": "0099ad0176cf0e4b", "seq": 29, "spent_usd": 0.604483, "t": "2026-12-22T14:24:07+00:00"}
+{"event": "workflow_finished", "incident": "incident_07", "outcome": "no fix accepted", "prev": "66322c26527c0e61", "seq": 30, "t": "2026-12-22T14:35:29+00:00"}
+{"elapsed_s": 19609, "event": "night_finished", "prev": "aac4b7b59f48f8eb", "seq": 31, "spent_usd": 0.769862, "t": "2026-12-22T14:35:39+00:00"}
