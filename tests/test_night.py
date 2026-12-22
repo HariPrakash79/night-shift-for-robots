@@ -254,6 +254,42 @@ def test_the_morning_summary_names_every_shift(tmp_path: Path) -> None:
     assert "hash chain intact" in text and "$6.00 of $5.00" in text and "| quiet |" in text
 
 
+def test_the_scorecard_counts_diagnoses_and_starts_every_type_at_shadow(tmp_path: Path) -> None:
+    cfg = _config(tmp_path)
+    results = {
+        "a": {"kind": "incident", "arrived_s": 0, "status": "fix accepted", "flagged": True,
+              "cause": "code_bug"},
+        "b": {"kind": "incident", "arrived_s": 1800, "status": "no fix attempted (worn_part)",
+              "flagged": True, "cause": "worn_part"},
+        "c": {"kind": "incident", "arrived_s": 3600, "status": "fix accepted", "flagged": True,
+              "cause": "code_bug"},
+    }  # fmt: skip
+    lines = night.scorecard(results)
+    assert "Every fix tonight waits for human approval." in lines
+    assert "| code_bug | 2 | - | shadow |" in lines
+    assert "| worn_part | 1 | - | shadow |" in lines
+    assert "| false_alarm | 0 | - | shadow |" in lines
+    assert set(night.TRUST_LEVELS.values()) == {"shadow"}
+    NightLog(cfg.out / "log.jsonl").event("night_started", budget_usd=20.0)
+    text = night.write_summary(cfg, results, cfg.out / "log.jsonl").read_text()
+    assert "## Trust scorecard" in text and "| code_bug | 2 | - | shadow |" in text
+    assert "Correct is filled in tomorrow from the answer key." in text
+
+
+def test_the_holdout_incidents_arrive_only_when_the_run_says_so(tmp_path: Path) -> None:
+    (tmp_path / "profile.json").write_text("{}")
+    arrivals = _arrivals("incident_07 incident_09 incident_12")
+    strict = _config(tmp_path, dry_run=True)
+    assert night.preflight(strict, arrivals) == [
+        "incident_09 is a holdout incident",
+        "incident_12 is a holdout incident",
+    ]
+    tonight = _config(tmp_path, dry_run=True, allow_holdout=True)
+    assert night.preflight(tonight, arrivals) == []
+    held = [Arrival("h", Path("data/holdout/day_01.parquet"), "healthy", 0)]
+    assert night.preflight(tonight, held)  # the holdout healthy days stay off limits
+
+
 def test_the_real_run_is_checked_before_it_starts(tmp_path: Path) -> None:
     cfg = _config(tmp_path)
     arrivals = _arrivals("incident_01") + [

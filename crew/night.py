@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import time
+from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -37,6 +38,9 @@ REASON_CHARS = 160  # how much of a failure's reason the morning summary's table
 MAX_RESTARTS = 2
 STOP_FLAG = "STOP_MODEL_CALLS"
 HOLDOUT_INCIDENTS = ("incident_09", "incident_10", "incident_11", "incident_12")  # never tuned on
+# Every problem type starts at shadow: the crew only proposes, a human decides.
+TRUST_LEVELS = {"code_bug": "shadow", "worn_part": "shadow", "false_alarm": "shadow"}
+APPROVAL_LINE = "Every fix tonight waits for human approval."
 DRY_RUN_FAKE_TIRION = {
     "FAKE_TIRION_SLEEP": "4",
     "FAKE_TIRION_CAUSES": "code_bug,code_bug,worn_part,false_alarm",
@@ -71,6 +75,7 @@ class NightConfig:
     dry_run: bool = False
     tirion_bin: str | None = None
     tirion_home: Path | None = None  # the nested tirion's own home; None uses the user's
+    allow_holdout: bool = False  # the holdout incidents are off limits unless a run says otherwise
 
     @property
     def runs(self) -> Path:
@@ -428,6 +433,8 @@ def write_summary(cfg: NightConfig, results: dict[str, dict[str, Any]], log_path
         "| --- | --- | --- | --- | --- | --- | --- | --- |",
         *rows,
         "",
+        *scorecard(results),
+        "",
         "The log lists every action the runner took and no input from a person. It is evidence,",
         "not proof: it cannot show that nobody restarted the machine or edited a file.",
     ]
@@ -465,8 +472,30 @@ def preflight(cfg: NightConfig, arrivals: Sequence[Arrival]) -> list[str]:
     if not cfg.dry_run:
         problems += _real_run_problems(cfg, arrivals)
     problems += [f"{a.path} is in the holdout set" for a in arrivals if "holdout" in a.path.parts]
-    problems += [f"{a.name} is a holdout incident" for a in arrivals if a.name in HOLDOUT_INCIDENTS]
+    if not cfg.allow_holdout:
+        problems += [
+            f"{a.name} is a holdout incident" for a in arrivals if a.name in HOLDOUT_INCIDENTS
+        ]
     return problems
+
+
+def scorecard(results: dict[str, dict[str, Any]]) -> list[str]:
+    """The trust table: how many of each problem type were diagnosed, and at what level."""
+    counts = Counter(str(r["cause"]) for r in results.values() if r.get("cause"))
+    return [
+        "## Trust scorecard",
+        "",
+        APPROVAL_LINE,
+        "",
+        "| Problem type | Diagnoses | Correct | Level |",
+        "| --- | --- | --- | --- |",
+        *(
+            f"| {kind} | {counts.get(kind, 0)} | - | {level} |"
+            for kind, level in TRUST_LEVELS.items()
+        ),
+        "",
+        "Correct is filled in tomorrow from the answer key.",
+    ]
 
 
 def _expand(patterns: Sequence[str]) -> list[Path]:
@@ -488,6 +517,11 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--profile", type=Path, default=PROFILE_PATH)
     parser.add_argument("--spec-dir", type=Path, default=Path.home() / "night-shift-replay")
     parser.add_argument("--dry-run", action="store_true", help="fake tirion, fake replays")
+    parser.add_argument(
+        "--allow-holdout-incidents",
+        action="store_true",
+        help="let incidents 09-12 arrive; they are off limits by default",
+    )
     args = parser.parse_args(argv)
     out = codebase.REPO / "runs" / f"night_{args.date}{'_dry' if args.dry_run else ''}"
     work = out / "work" if args.dry_run else Path.home() / "night-shift-work" / f"night_{args.date}"
@@ -504,6 +538,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         dry_run=args.dry_run,
         tirion_bin=str(FAKE_TIRION) if args.dry_run else None,
         tirion_home=None if args.dry_run else tirion_home.ensure(),
+        allow_holdout=args.allow_holdout_incidents,
     )
     arrivals = build_schedule(
         _expand(args.incidents), _expand(args.healthy), cfg.interval_s, cfg.hours
