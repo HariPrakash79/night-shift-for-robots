@@ -17,6 +17,7 @@ CODE_REF = "v2"  # the release currently on the fleet
 SUPPORT_FILES = ("simulator/__init__.py", "simulator/interface.py")
 IGNORED_PARTS = {"__pycache__", ".tirion", ".pytest_cache"}
 BRIEF = "incident.md"
+SELF_CHECK = "check_fix"  # the one command the Fixer may run in its folder
 
 
 def archive(ref: str, paths: list[str], dest: Path, repo: Path = REPO) -> None:
@@ -77,7 +78,7 @@ def outside_changes(work: Path, reference: Path) -> list[str]:
     before, after = manifest(reference), manifest(work)
     changed = []
     for name in sorted(before.keys() | after.keys()):
-        if name.startswith("robot_code/") or name == BRIEF:
+        if name.startswith("robot_code/") or name in (BRIEF, SELF_CHECK):
             continue
         if before.get(name) != after.get(name):
             changed.append(name)

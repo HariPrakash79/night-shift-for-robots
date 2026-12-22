@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from crew import analyst, checker, codebase, fixer, watcher
+from crew import analyst, checker, codebase, fixer, self_check, watcher
 from crew.heavy import heavy
 from crew.profile import PROFILE_PATH, Profile
 from crew.tirion_cli import RETRY_EXIT, Runner, total_cost
@@ -195,7 +195,14 @@ class Pipeline:
             parts.append(previous_patch)
         fix_key = _key(*parts)
 
+        spec_path = self.cfg.spec_dir / f"{self.name}.json"
+
         def fix() -> dict[str, Any]:
+            token = None
+            if spec_path.is_file():  # the Fixer's own "excess removed" command
+                token = self_check.write_token(
+                    work, incident, spec_path, self.cfg.ref, self.cfg.profile_path
+                )
             fixer.run_fix(
                 number,
                 incident,
@@ -206,6 +213,7 @@ class Pipeline:
                 previous_verdict=previous,
                 base=base,
                 previous_patch=previous_patch,
+                self_check_token=token,
                 runner=self.cfg.tirion_runner,
             )
             meta = _json(out_dir / f"fix_{number}_meta.json")
@@ -218,7 +226,6 @@ class Pipeline:
             _save(verdict_path, unusable)
             return unusable
 
-        spec_path = self.cfg.spec_dir / f"{self.name}.json"
         patch = (out_dir / f"fix_{number}.patch").read_text(encoding="utf-8")
         check_key = _key(fix_key, patch, _file_key(spec_path), checker.settings_hash())
 

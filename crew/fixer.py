@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from crew import codebase
+from crew import codebase, self_check
 from crew.tirion_cli import CliRun, Runner, provider_down, run_tirion, short_error, usage
 
 TIMEOUT_S = 900
@@ -78,6 +78,9 @@ Window: {incident["time_window"]["start_s"]} s to {incident["time_window"]["end_
 
 ## Rules
 - Edit only files under `robot_code/`. Anything changed elsewhere voids the attempt.
+- Run `./check_fix` here whenever you want to measure your change. It replays the shift and
+  prints one line, `excess removed: X%`. Higher is better; a passing fix is near 100%. It takes
+  about a minute and tells you nothing about the shift's settings.
 - Everything you need is in this folder. Reading or listing anything outside it is refused
   and ends the run.
 - `robot_code/` talks to the simulator only through `simulator/interface.py`; read it for
@@ -123,6 +126,7 @@ def run_fix(
     previous_verdict: dict[str, Any] | None = None,
     base: Path | None = None,
     previous_patch: str | None = None,
+    self_check_token: Path | None = None,
     runner: Runner | None = None,
 ) -> FixAttempt:
     """Prepare a copy, run the Fixer in it and save its result before anything else happens.
@@ -138,6 +142,8 @@ def run_fix(
     (folder / codebase.BRIEF).write_text(
         write_brief(incident, analysis, previous_verdict, previous_patch), encoding="utf-8"
     )
+    if self_check_token is not None:
+        self_check.install_wrapper(folder, self_check_token)
     args = [
         "--prompt", f"@{codebase.BRIEF}",
         "--cd", str(folder),
