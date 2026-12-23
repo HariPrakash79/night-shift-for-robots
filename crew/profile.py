@@ -18,6 +18,7 @@ from pathlib import Path
 import numpy as np
 
 from crew.features import METRICS, WINDOW_S, features, load
+from simulator.safepath import cli_path
 
 PROFILE_PATH = Path("runs/watcher_profile.json")
 MARGIN = 1.2
@@ -123,8 +124,8 @@ def _day_features(path: Path) -> np.ndarray:
 def main(argv: Sequence[str] | None = None) -> None:
     """Entry point."""
     parser = argparse.ArgumentParser(description="Learn normal ranges from healthy shifts.")
-    parser.add_argument("healthy", type=Path, help="folder of healthy Parquet files")
-    parser.add_argument("--out", type=Path, default=PROFILE_PATH)
+    parser.add_argument("healthy", type=cli_path, help="folder of healthy Parquet files")
+    parser.add_argument("--out", type=cli_path, default=PROFILE_PATH)
     parser.add_argument("--workers", type=int, default=3, help="each needs about 1 GB")
     args = parser.parse_args(argv)
     paths = sorted(args.healthy.glob("*.parquet"))
