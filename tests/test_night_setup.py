@@ -154,6 +154,26 @@ def test_the_analyst_and_fixer_never_get_the_spec_folder(
         assert spec_dir not in path.read_text() and "incident_99.json" not in path.read_text()
 
 
+def test_the_fake_tirion_is_recorded_as_a_program_a_clone_can_run() -> None:
+    """``TIRION_BIN`` names this file, so a clone has to receive it with its execute bit set.
+
+    The working tree proves nothing here: this repository sits on a drive that reports every file
+    as executable, so the bit was missing from the index while every test passed locally and the
+    two that launch the fake failed on a runner with ``PermissionError``. The index is the only
+    honest source for what a clone will get.
+    """
+    root = Path(__file__).resolve().parents[1]
+    if not (root / ".git").exists():
+        pytest.skip("needs the Git repository, which code copies do not carry")
+    recorded = subprocess.run(
+        ["git", "-C", str(root), "ls-files", "-s", "crew/fake_tirion.py"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
+    assert recorded and recorded[0] == "100755", recorded
+
+
 def test_the_analyst_side_sources_do_not_mention_the_spec_folder() -> None:
     crew = Path(__file__).resolve().parents[1] / "crew"
     for name in ("analyst.py", "evidence.py", "fixer.py", "tirion_cli.py"):
