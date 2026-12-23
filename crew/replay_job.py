@@ -11,7 +11,6 @@ import json
 import multiprocessing
 from collections.abc import Sequence
 from concurrent.futures import ProcessPoolExecutor
-from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -21,6 +20,7 @@ from robot_code.controller import make_controller
 from simulator.config import ZONE_ROBOTS
 from simulator.engine import SimResult, Simulation, simulate
 from simulator.metrics import NEEDED_COLUMNS, minutes_lost
+from simulator.safepath import cli_path
 from simulator.telemetry import digest, to_table
 
 FIRST_UNSEEN_SEED = 10_000  # above every seed used for baselines, holdouts and incidents
@@ -74,8 +74,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     """Entry point."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("kind", choices=["shift", "unseen"])
-    parser.add_argument("spec", type=Path)
-    parser.add_argument("out", type=Path)
+    parser.add_argument("spec", type=cli_path)
+    parser.add_argument("out", type=cli_path)
     parser.add_argument("--count", type=int, default=300)
     parser.add_argument("--ticks", type=int, default=600)
     parser.add_argument("--workers", type=int, default=3)
