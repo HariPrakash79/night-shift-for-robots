@@ -12,6 +12,7 @@ from simulator import runlog
 from simulator.config import ROBOT_COUNT, SHIFT_HOURS, SimConfig, hours_to_ticks, parse_wear
 from simulator.parallel import run_zones
 from simulator.progress import StalledRunError
+from simulator.safepath import cli_path
 from simulator.telemetry import DEFAULT_LOG_EVERY, digest, write_parquet
 
 
@@ -47,7 +48,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--hours", type=float, default=SHIFT_HOURS)
-    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--out", type=cli_path, required=True)
     parser.add_argument(
         "--wear",
         type=parse_wear,
@@ -56,7 +57,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         metavar="ROBOT:KIND",
         help="motor, battery or sensor; repeatable",
     )
-    parser.add_argument("--log", type=Path, default=runlog.RUN_LOG)
+    parser.add_argument("--log", type=cli_path, default=runlog.RUN_LOG)
     parser.add_argument("--robots", type=int, default=ROBOT_COUNT)
     parser.add_argument(
         "--log-every",

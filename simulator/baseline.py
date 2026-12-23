@@ -3,12 +3,12 @@
 import argparse
 import sys
 from collections.abc import Sequence
-from pathlib import Path
 
 from simulator import runlog
 from simulator.config import ROBOT_COUNT, SHIFT_HOURS, SimConfig, hours_to_ticks
 from simulator.progress import StalledRunError
 from simulator.run import run_to_file
+from simulator.safepath import cli_path
 from simulator.telemetry import DEFAULT_LOG_EVERY
 
 BASE_SEED = 0  # day N uses seed BASE_SEED + N, so the default days use seeds 1, 2, 3
@@ -18,10 +18,10 @@ def main(argv: Sequence[str] | None = None) -> None:
     """Entry point."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--days", type=int, default=3)
-    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--out", type=cli_path, required=True)
     parser.add_argument("--hours", type=float, default=SHIFT_HOURS)
     parser.add_argument("--seed", type=int, default=BASE_SEED)
-    parser.add_argument("--log", type=Path, default=runlog.RUN_LOG)
+    parser.add_argument("--log", type=cli_path, default=runlog.RUN_LOG)
     parser.add_argument("--robots", type=int, default=ROBOT_COUNT)
     parser.add_argument("--log-every", type=int, default=DEFAULT_LOG_EVERY)
     args = parser.parse_args(argv)

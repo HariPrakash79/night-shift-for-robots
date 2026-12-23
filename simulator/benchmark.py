@@ -11,6 +11,7 @@ from simulator import runlog
 from simulator.config import ROBOT_COUNT, SHIFT_HOURS, SimConfig, hours_to_ticks
 from simulator.replay import default_workers, run_batch, run_scenario
 from simulator.run import run_to_file
+from simulator.safepath import cli_path
 
 BENCHMARK_LOG = Path("runs/benchmark.jsonl")
 
@@ -60,7 +61,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--minutes", type=float, default=10.0)
     parser.add_argument("--count", type=int, default=300)
     parser.add_argument("--workers", type=int, default=default_workers())
-    parser.add_argument("--log", type=Path, default=BENCHMARK_LOG)
+    parser.add_argument("--log", type=cli_path, default=BENCHMARK_LOG)
     parser.add_argument("--robots", type=int, default=ROBOT_COUNT)
     args = parser.parse_args(argv)
     record = benchmark(args.hours, args.minutes, args.count, args.workers, args.robots)

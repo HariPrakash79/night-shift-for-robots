@@ -2,12 +2,12 @@
 
 import argparse
 from collections.abc import Sequence
-from pathlib import Path
 
 import pandas as pd
 import pyarrow.parquet as pq
 
 from simulator.metrics import NEEDED_COLUMNS, minutes_lost
+from simulator.safepath import cli_path
 
 EDGE_SAMPLES = 30
 
@@ -55,7 +55,7 @@ def summarize(telemetry: pd.DataFrame) -> pd.DataFrame:
 def main(argv: Sequence[str] | None = None) -> None:
     """Entry point."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("telemetry", type=Path)
+    parser.add_argument("telemetry", type=cli_path)
     args = parser.parse_args(argv)
     columns = [*NEEDED_COLUMNS, "battery_pct", "error_code"]
     report = summarize(pq.read_table(args.telemetry, columns=columns).to_pandas())
