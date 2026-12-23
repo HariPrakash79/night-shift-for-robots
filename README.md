@@ -104,6 +104,11 @@ motors it correctly refused to patch and the healthy shift it talked itself back
 also flagged one healthy shift out of two. The crew is useful as a triage layer today; it is not
 yet a repair service.
 
+**After the run.** The 6-hour unattended run (`night_2026-12-22-final`) used direct Tirion calls.
+Afterwards, the Fixer was moved under Omega's subagent supervisor (sandboxed environment, timeout
+and cancel, events logged). A real rerun of holdout `incident_12` through it was accepted with the
+same result: 87.5% of the excess removed.
+
 ## The honest story
 
 The first run against the holdout set accepted **nothing**, and that looked like a weak Fixer.
@@ -176,4 +181,5 @@ starts a clean run.
   it drove the overnight runs. The Analyst runs on a small Claude model, the Fixer on a mid-tier
   one at high effort, and the Checker uses no model at all.
 - **Claude** (chat) for planning and for talking through the design.
-- **Claude Code** for setting up the machine and its toolchain.
+- **Claude Code** (Claude's coding agent) for setting up the machine and its toolchain, and for
+  documentation and a few tweaks.
