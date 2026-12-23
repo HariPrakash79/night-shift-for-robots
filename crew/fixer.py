@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from crew import codebase, self_check
+from crew import codebase, omega_subagent, self_check
 from crew.tirion_cli import CliRun, Runner, provider_down, run_tirion, short_error, usage
 
 TIMEOUT_S = 900
@@ -163,7 +163,10 @@ def run_fix(
         "--no-memory-auto-save",
         "--no-subagents",
     ]  # fmt: skip
-    run = run_tirion(args, folder, TIMEOUT_S, runner)
+    # The launcher is Omega's subagent runner unless a caller injects its own (the tests do):
+    # same flags, same folder, same result JSON, and the same exit codes reaching run_tirion.
+    events: list[dict[str, Any]] = []
+    run = run_tirion(args, folder, TIMEOUT_S, runner or omega_subagent.runner(events))
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / f"fix_{number}.json").write_text(
         json.dumps(run.result, indent=2) + "\n", encoding="utf-8"
@@ -184,6 +187,7 @@ def run_fix(
                     {line[6:] for line in patch.splitlines() if line.startswith("+++ b/")}
                 ),
                 "usage": usage(run.result),
+                "omega_events": events,
             },
             indent=2,
         )
