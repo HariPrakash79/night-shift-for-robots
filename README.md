@@ -105,8 +105,8 @@ also flagged one healthy shift out of two. The crew is useful as a triage layer 
 yet a repair service.
 
 **After the run.** The 6-hour unattended run (`night_2026-12-22-final`) used direct Tirion calls.
-Afterwards, the Fixer was moved under Omega's subagent supervisor (sandboxed environment, timeout
-and cancel, events logged). A real rerun of holdout `incident_12` through it was accepted with the
+Afterwards, the Fixer was moved under Omega's subagent supervisor (filtered environment variables,
+timeout and cancel, events logged). A real rerun of holdout `incident_12` through it was accepted with the
 same result: 87.5% of the excess removed.
 
 ## The honest story
@@ -127,6 +127,12 @@ Both are fixed: the tree now takes only `robot_code/` from the release and every
 the current branch, and the self-check is off until it can write inside the workspace. Re-running
 the Checker on incident 12's saved attempt, unchanged, then returned `pass`. The run was repeated
 in full as `night_2026-12-22-final`, and the one accepted fix there is a genuine pass.
+
+The move to Omega's supervisor hit a similar problem. In an earlier rerun of incident 12 through it,
+two attempts each removed 87.5% of the excess and were still rejected on `existing_tests_pass`: one
+of the project's tests needed Git history, which the Checker's test tree does not carry. That test
+now skips the Git-only part where there is no repository. The accepted rerun was a fresh one, made
+after that change.
 
 The earlier positive control deserves the same honesty. Applying the answer key's own fix in a
 throwaway copy removed 99.2% of incident 01's excess and 79.6% of incident 07's, which said the
