@@ -19,21 +19,38 @@ import json
 import os
 import re
 import sys
+import tempfile
 import time
 from pathlib import Path
+
+# Standard library only, so it cannot import simulator.safepath: the same check, inline.
+ALLOWED_ROOTS = (Path.home().resolve(), Path(tempfile.gettempdir()).resolve())
 
 
 def _option(args, flag):
     return args[args.index(flag) + 1] if flag in args else None
 
 
+def _checked(value):
+    """A path from the command line, resolved and refused if it leaves the allowed folders."""
+    if not value:
+        return None
+    path = Path(value).expanduser().resolve()
+    if any(path == root or root in path.parents for root in ALLOWED_ROOTS):
+        return path
+    print(f"error: {value} is outside the folders this stand-in may touch", file=sys.stderr)
+    sys.exit(2)
+
+
 def _source(args):
     """The shift name inside the Analyst's prompt, or the folder name for a Fixer call."""
     prompt = _option(args, "--prompt") or ""
-    if prompt.startswith("@") and Path(prompt[1:]).is_file():
-        match = re.search(r'"source": "([^"]+?)(?:\.parquet)?"', Path(prompt[1:]).read_text())
-        if match:
-            return match.group(1)
+    if prompt.startswith("@"):
+        given = _checked(prompt[1:])
+        if given is not None and given.is_file():
+            match = re.search(r'"source": "([^"]+?)(?:\.parquet)?"', given.read_text())
+            if match:
+                return match.group(1)
     return Path(_option(args, "--cd") or ".").parent.name
 
 
@@ -99,7 +116,7 @@ def main():
                 "summary": "canned analysis from the fake tirion",
             },
         }
-        Path(_option(args, "--output-last-message")).write_text(json.dumps(reply))
+        _checked(_option(args, "--output-last-message")).write_text(json.dumps(reply))
     else:
         _apply_fix(Path.cwd())
     if flag and analyst and source == os.environ.get("FAKE_TIRION_DOWN_AFTER"):
