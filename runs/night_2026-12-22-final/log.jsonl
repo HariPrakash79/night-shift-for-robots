@@ -1,0 +1,56 @@
+{"argv": ["/mnt/d/MSDS/Night Shift Hackathon/crew/night.py", "--date", "2026-12-22-final", "--hours", "6", "--interval-min", "45", "--budget", "20", "--allow-holdout-incidents", "--incidents", "data/incidents/incident_09.parquet", "data/incidents/incident_10.parquet", "data/incidents/incident_11.parquet", "data/incidents/incident_12.parquet", "data/incidents/incident_01.parquet", "data/incidents/incident_07.parquet", "--healthy", "data/seeds/shift_13.parquet", "data/seeds/shift_14.parquet"], "arrivals": 8, "budget_usd": 20.0, "dry_run": false, "event": "night_started", "hard_stop_s": 79151, "hours": 6.0, "max_parallel": 2, "pid": 141934, "prev": "genesis", "provider_wait_s": 3600.0, "seq": 0, "stdin_is_tty": true, "t": "2026-12-22T19:30:48+00:00"}
+{"event": "arrived", "file": "data/incidents/incident_09.parquet", "incident": "incident_09", "kind": "incident", "prev": "4a8c29b5cc743555", "seq": 1, "t": "2026-12-22T19:30:48+00:00"}
+{"event": "flagged", "incident": "incident_09", "minutes_lost_above_usual": 130.2, "prev": "d10d75b69e7c1b47", "seq": 2, "t": "2026-12-22T19:30:58+00:00"}
+{"event": "workflow_started", "incident": "incident_09", "prev": "e9c93b01f131be79", "seq": 3, "spent_usd": 0, "t": "2026-12-22T19:30:58+00:00"}
+{"event": "workflow_finished", "incident": "incident_09", "outcome": "no fix attempted (worn_part)", "prev": "4726ede790e1259a", "seq": 4, "t": "2026-12-22T19:32:29+00:00"}
+{"elapsed_s": 904, "event": "heartbeat", "prev": "0187a9c1f345e741", "queued": 0, "running": 0, "scanning": 0, "seq": 5, "spent_usd": 0.005072, "t": "2026-12-22T19:46:09+00:00", "to_arrive": 7, "window_s": 21600}
+{"elapsed_s": 1808, "event": "heartbeat", "prev": "1250ba2bb2d8b24c", "queued": 0, "running": 0, "scanning": 0, "seq": 6, "spent_usd": 0.005072, "t": "2026-12-22T20:01:32+00:00", "to_arrive": 7, "window_s": 21600}
+{"event": "arrived", "file": "data/incidents/incident_10.parquet", "incident": "incident_10", "kind": "incident", "prev": "9e682ef9421a34bd", "seq": 7, "t": "2026-12-22T20:16:44+00:00"}
+{"elapsed_s": 2701, "event": "heartbeat", "prev": "a7a10e1a9c05c321", "queued": 0, "running": 0, "scanning": 1, "seq": 8, "spent_usd": 0.005072, "t": "2026-12-22T20:16:44+00:00", "to_arrive": 6, "window_s": 21600}
+{"event": "flagged", "incident": "incident_10", "minutes_lost_above_usual": 447.667, "prev": "2bc36970214fc563", "seq": 9, "t": "2026-12-22T20:17:04+00:00"}
+{"event": "workflow_started", "incident": "incident_10", "prev": "4595039793fd9b23", "seq": 10, "spent_usd": 0.005072, "t": "2026-12-22T20:17:04+00:00"}
+{"event": "workflow_finished", "incident": "incident_10", "outcome": "no fix accepted", "prev": "3a43bf8ca44bb969", "seq": 11, "t": "2026-12-22T20:23:23+00:00"}
+{"elapsed_s": 3607, "event": "heartbeat", "prev": "d17c3ad9a2c0237a", "queued": 0, "running": 0, "scanning": 0, "seq": 12, "spent_usd": 0.187823, "t": "2026-12-22T20:32:07+00:00", "to_arrive": 6, "window_s": 21600}
+{"elapsed_s": 4504, "event": "heartbeat", "prev": "018afbb126eb44d0", "queued": 0, "running": 0, "scanning": 0, "seq": 13, "spent_usd": 0.187823, "t": "2026-12-22T20:47:18+00:00", "to_arrive": 6, "window_s": 21600}
+{"event": "arrived", "file": "data/seeds/shift_13.parquet", "incident": "shift_13", "kind": "healthy", "prev": "ed04c34ea631be6b", "seq": 14, "t": "2026-12-22T21:02:36+00:00"}
+{"elapsed_s": 5401, "event": "heartbeat", "prev": "9d38287ebde9ba88", "queued": 0, "running": 0, "scanning": 1, "seq": 15, "spent_usd": 0.187823, "t": "2026-12-22T21:02:36+00:00", "to_arrive": 5, "window_s": 21600}
+{"event": "clean", "incident": "shift_13", "prev": "d787a15446c06805", "seq": 16, "t": "2026-12-22T21:02:57+00:00"}
+{"elapsed_s": 6309, "event": "heartbeat", "prev": "516d3ae45754c82d", "queued": 0, "running": 0, "scanning": 0, "seq": 17, "spent_usd": 0.187823, "t": "2026-12-22T21:18:07+00:00", "to_arrive": 5, "window_s": 21600}
+{"elapsed_s": 7207, "event": "heartbeat", "prev": "8db3a1381d85d4cb", "queued": 0, "running": 0, "scanning": 0, "seq": 18, "spent_usd": 0.187823, "t": "2026-12-22T21:33:26+00:00", "to_arrive": 5, "window_s": 21600}
+{"event": "arrived", "file": "data/incidents/incident_11.parquet", "incident": "incident_11", "kind": "incident", "prev": "bff97127424b0638", "seq": 19, "t": "2026-12-22T21:48:49+00:00"}
+{"elapsed_s": 8104, "event": "heartbeat", "prev": "f5ea7d7514d2d580", "queued": 0, "running": 0, "scanning": 1, "seq": 20, "spent_usd": 0.187823, "t": "2026-12-22T21:48:49+00:00", "to_arrive": 4, "window_s": 21600}
+{"event": "flagged", "incident": "incident_11", "minutes_lost_above_usual": 495.05, "prev": "a1fe317f5da168db", "seq": 21, "t": "2026-12-22T21:48:59+00:00"}
+{"event": "workflow_started", "incident": "incident_11", "prev": "dbb2d65ccbe98a09", "seq": 22, "spent_usd": 0.187823, "t": "2026-12-22T21:48:59+00:00"}
+{"event": "workflow_finished", "incident": "incident_11", "outcome": "no fix attempted (worn_part)", "prev": "ff93bae31c62827f", "seq": 23, "t": "2026-12-22T21:50:33+00:00"}
+{"elapsed_s": 9004, "event": "heartbeat", "prev": "aafc8cd0a63ee512", "queued": 0, "running": 0, "scanning": 0, "seq": 24, "spent_usd": 0.193533, "t": "2026-12-22T22:04:16+00:00", "to_arrive": 4, "window_s": 21600}
+{"elapsed_s": 9904, "event": "heartbeat", "prev": "8abf09de9518df9f", "queued": 0, "running": 0, "scanning": 0, "seq": 25, "spent_usd": 0.193533, "t": "2026-12-22T22:19:45+00:00", "to_arrive": 4, "window_s": 21600}
+{"event": "arrived", "file": "data/incidents/incident_12.parquet", "incident": "incident_12", "kind": "incident", "prev": "f190a282c5fab6f6", "seq": 26, "t": "2026-12-22T22:35:15+00:00"}
+{"elapsed_s": 10804, "event": "heartbeat", "prev": "9d282af6950b2e66", "queued": 0, "running": 0, "scanning": 1, "seq": 27, "spent_usd": 0.193533, "t": "2026-12-22T22:35:15+00:00", "to_arrive": 3, "window_s": 21600}
+{"event": "flagged", "incident": "incident_12", "minutes_lost_above_usual": 2800.133, "prev": "dcfeca12d944b880", "seq": 28, "t": "2026-12-22T22:35:36+00:00"}
+{"event": "workflow_started", "incident": "incident_12", "prev": "03cd5131e73a7cfe", "seq": 29, "spent_usd": 0.193533, "t": "2026-12-22T22:35:36+00:00"}
+{"event": "workflow_finished", "incident": "incident_12", "outcome": "fix accepted", "prev": "1cc3ef8899b71e71", "seq": 30, "t": "2026-12-22T22:47:26+00:00"}
+{"elapsed_s": 11705, "event": "heartbeat", "prev": "8f161ba0f6c5a563", "queued": 0, "running": 0, "scanning": 0, "seq": 31, "spent_usd": 0.306698, "t": "2026-12-22T22:50:45+00:00", "to_arrive": 3, "window_s": 21600}
+{"elapsed_s": 12608, "event": "heartbeat", "prev": "c194ac0b53426067", "queued": 0, "running": 0, "scanning": 0, "seq": 32, "spent_usd": 0.306698, "t": "2026-12-22T23:06:14+00:00", "to_arrive": 3, "window_s": 21600}
+{"event": "arrived", "file": "data/seeds/shift_14.parquet", "incident": "shift_14", "kind": "healthy", "prev": "d060526513528864", "seq": 33, "t": "2026-12-22T23:21:27+00:00"}
+{"elapsed_s": 13500, "event": "heartbeat", "prev": "008b39430bb1d50f", "queued": 0, "running": 0, "scanning": 1, "seq": 34, "spent_usd": 0.306698, "t": "2026-12-22T23:21:27+00:00", "to_arrive": 2, "window_s": 21600}
+{"event": "flagged", "incident": "shift_14", "minutes_lost_above_usual": 165.267, "prev": "e90254c31ce5501c", "seq": 35, "t": "2026-12-22T23:21:37+00:00"}
+{"event": "workflow_started", "incident": "shift_14", "prev": "58230c6978f2cb16", "seq": 36, "spent_usd": 0.306698, "t": "2026-12-22T23:21:38+00:00"}
+{"event": "workflow_finished", "incident": "shift_14", "outcome": "no fix attempted (false_alarm)", "prev": "6c6494d23eea160b", "seq": 37, "t": "2026-12-22T23:23:12+00:00"}
+{"elapsed_s": 14405, "event": "heartbeat", "prev": "cceaecf03193a3f4", "queued": 0, "running": 0, "scanning": 0, "seq": 38, "spent_usd": 0.30991, "t": "2026-12-22T23:37:01+00:00", "to_arrive": 2, "window_s": 21600}
+{"elapsed_s": 15309, "event": "heartbeat", "prev": "0b75b07b706ccb53", "queued": 0, "running": 0, "scanning": 0, "seq": 39, "spent_usd": 0.30991, "t": "2026-12-22T23:52:37+00:00", "to_arrive": 2, "window_s": 21600}
+{"event": "arrived", "file": "data/incidents/incident_01.parquet", "incident": "incident_01", "kind": "incident", "prev": "1a9de4fb7cdc6680", "seq": 40, "t": "2026-12-23T00:08:03+00:00"}
+{"elapsed_s": 16203, "event": "heartbeat", "prev": "92574db481acf4c5", "queued": 0, "running": 0, "scanning": 1, "seq": 41, "spent_usd": 0.30991, "t": "2026-12-23T00:08:03+00:00", "to_arrive": 1, "window_s": 21600}
+{"event": "flagged", "incident": "incident_01", "minutes_lost_above_usual": 377.8, "prev": "68f102c4012f0c35", "seq": 42, "t": "2026-12-23T00:08:13+00:00"}
+{"event": "workflow_started", "incident": "incident_01", "prev": "4de1d6ce599ed10b", "seq": 43, "spent_usd": 0.30991, "t": "2026-12-23T00:08:14+00:00"}
+{"event": "workflow_finished", "incident": "incident_01", "outcome": "no fix accepted", "prev": "5ae6a82c597dad1f", "seq": 44, "t": "2026-12-23T00:19:53+00:00"}
+{"elapsed_s": 17108, "event": "heartbeat", "prev": "740d6a9e71e5afec", "queued": 0, "running": 0, "scanning": 0, "seq": 45, "spent_usd": 0.49508, "t": "2026-12-23T00:23:31+00:00", "to_arrive": 1, "window_s": 21600}
+{"elapsed_s": 18006, "event": "heartbeat", "prev": "f63cd747ac4fea27", "queued": 0, "running": 0, "scanning": 0, "seq": 46, "spent_usd": 0.49508, "t": "2026-12-23T00:38:58+00:00", "to_arrive": 1, "window_s": 21600}
+{"event": "arrived", "file": "data/incidents/incident_07.parquet", "incident": "incident_07", "kind": "incident", "prev": "50a0a821259a4fe9", "seq": 47, "t": "2026-12-23T00:54:25+00:00"}
+{"elapsed_s": 18902, "event": "heartbeat", "prev": "19a76fd267da92bd", "queued": 0, "running": 0, "scanning": 1, "seq": 48, "spent_usd": 0.49508, "t": "2026-12-23T00:54:26+00:00", "to_arrive": 0, "window_s": 21600}
+{"event": "flagged", "incident": "incident_07", "minutes_lost_above_usual": 1050.95, "prev": "e9d7cd09825f5c8b", "seq": 49, "t": "2026-12-23T00:54:46+00:00"}
+{"event": "workflow_started", "incident": "incident_07", "prev": "77a4adc83ef727d9", "seq": 50, "spent_usd": 0.49508, "t": "2026-12-23T00:54:46+00:00"}
+{"error": "py\\\", line 222, in analyse\\n raise RuntimeError(\\n f\\\"analyst run failed with exit code {run.exit_code}: {short_error(run.stderr, 300)}\\\"\\n )\\nRuntimeError: analyst run failed with exit code 143: \\n\"}", "event": "workflow_crashed_restarting", "incident": "incident_07", "prev": "f1ae0c09621d51ea", "seq": 51, "t": "2026-12-23T01:07:40+00:00"}
+{"elapsed_s": 19807, "event": "heartbeat", "prev": "80f985d6662dda9a", "queued": 0, "running": 1, "scanning": 0, "seq": 52, "spent_usd": 0.50659, "t": "2026-12-23T01:09:56+00:00", "to_arrive": 0, "window_s": 21600}
+{"event": "workflow_finished", "incident": "incident_07", "outcome": "no fix accepted", "prev": "de463868820aedac", "seq": 53, "t": "2026-12-23T01:17:05+00:00"}
+{"elapsed_s": 20705, "event": "heartbeat", "prev": "29c7003d8b5cb2f0", "queued": 0, "running": 0, "scanning": 0, "seq": 54, "spent_usd": 0.690091, "t": "2026-12-23T01:25:24+00:00", "to_arrive": 0, "window_s": 21600}
+{"elapsed_s": 21604, "event": "night_finished", "prev": "e5fc567a75c7a13b", "seq": 55, "spent_usd": 0.690091, "t": "2026-12-23T01:40:58+00:00"}
