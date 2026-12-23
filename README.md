@@ -190,5 +190,6 @@ starts a clean run.
   it drove the overnight runs. The Analyst runs on a small Claude model, the Fixer on a mid-tier
   one at high effort, and the Checker uses no model at all.
 - **Claude** (chat) for planning and for talking through the design.
-- **Claude Code** for machine setup, and on the last night for CI fixes, README edits, and helping
-  move the Fixer under Omega's supervisor. Tirion built the project and drove every overnight run.
+- **Claude Code** for machine setup, and on the last night for CI fixes (including installing Omega
+  in CI) and README edits. Tirion built the project, including moving the Fixer under Omega's
+  supervisor, and drove every overnight run.
