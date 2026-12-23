@@ -25,11 +25,15 @@ def cli_path(value: str, roots: tuple[Path, ...] = ALLOWED_ROOTS) -> Path:
     """One path argument, resolved and refused if it points outside ``roots``.
 
     Resolving first means ``..`` and symlinks cannot be used to step outside a root.
+
+    The comparison is written out here instead of calling ``inside_allowed_roots``. The two say
+    exactly the same thing, but a guard that delegates to a function returning a bool is one
+    SonarQube's taint analysis does not follow across: every path argument stayed reported as a
+    path traversal while the check lived in the helper, and the one validator it did accept,
+    ``crew.fake_tirion._checked``, is the one that compares and returns in a single body.
     """
     resolved = Path(value).expanduser().resolve()
-    if not inside_allowed_roots(resolved, roots):
-        allowed = ", ".join(str(root) for root in roots)
-        raise argparse.ArgumentTypeError(
-            f"{value} is outside the folders this project uses: {allowed}"
-        )
-    return resolved
+    if any(resolved.is_relative_to(root) for root in roots):
+        return resolved
+    allowed = ", ".join(str(root) for root in roots)
+    raise argparse.ArgumentTypeError(f"{value} is outside the folders this project uses: {allowed}")
