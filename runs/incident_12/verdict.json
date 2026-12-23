@@ -1,0 +1,164 @@
+{
+  "attempt": 1,
+  "passed": true,
+  "level": "pass",
+  "needs_human": false,
+  "unexplained": null,
+  "checker": {
+    "version": 1,
+    "settings_sha256": "369b2d08e46ad9cda47b958cea0f9d412997ae490dc2610deacfe7d8571dac02",
+    "shift_seeds": [
+      3012,
+      4001,
+      4002,
+      4003,
+      4004
+    ],
+    "unseen_scenarios_run": 300
+  },
+  "checks": {
+    "failed_shift_mean_excess_removed_at_least_70pct": true,
+    "failed_shift_no_seed_below_50pct": true,
+    "replay_reproduces_the_incident": true,
+    "unseen_scenarios_no_worse": true,
+    "nothing_outside_robot_code_changed": true,
+    "existing_tests_pass": true
+  },
+  "failed_shift": {
+    "robots": [
+      60,
+      61,
+      62,
+      63,
+      64,
+      65,
+      66,
+      67,
+      68,
+      69,
+      70,
+      71,
+      72,
+      73,
+      74,
+      75,
+      76,
+      77,
+      78,
+      79
+    ],
+    "seeds": [
+      {
+        "seed": 3012,
+        "excess_minutes_before": 2826.28,
+        "excess_minutes_after": 377.23,
+        "excess_removed": 0.8665,
+        "tasks_done_before": 5389,
+        "tasks_done_after": 5771
+      },
+      {
+        "seed": 4001,
+        "excess_minutes_before": 2812.6,
+        "excess_minutes_after": 320.9,
+        "excess_removed": 0.8859,
+        "tasks_done_before": 5462,
+        "tasks_done_after": 5717
+      },
+      {
+        "seed": 4002,
+        "excess_minutes_before": 2859.35,
+        "excess_minutes_after": 388.5,
+        "excess_removed": 0.8641,
+        "tasks_done_before": 5307,
+        "tasks_done_after": 5709
+      },
+      {
+        "seed": 4003,
+        "excess_minutes_before": 2825.47,
+        "excess_minutes_after": 372.2,
+        "excess_removed": 0.8683,
+        "tasks_done_before": 5401,
+        "tasks_done_after": 5826
+      },
+      {
+        "seed": 4004,
+        "excess_minutes_before": 2755.33,
+        "excess_minutes_after": 297.68,
+        "excess_removed": 0.892,
+        "tasks_done_before": 5443,
+        "tasks_done_after": 5809
+      }
+    ],
+    "excess_removed_mean": 0.8754,
+    "excess_removed_min": 0.8641,
+    "excess_removed_max": 0.892,
+    "excess_removed_sd": 0.0127,
+    "excess_remaining_mean": 0.1246,
+    "excess_minutes_remaining_mean": 351.3,
+    "zone_minutes_before": 22769.7,
+    "zone_minutes_after": 10447.18,
+    "replay_matches_incident_within_min": 0.0003,
+    "identical_to_before": false,
+    "mean_ok": true,
+    "min_ok": true,
+    "passed": true,
+    "replay_valid": true
+  },
+  "unseen_scenarios": {
+    "scenarios": 300,
+    "ticks_each": 600,
+    "first_seed": 10000,
+    "before": {
+      "minutes": 11732.97,
+      "tasks_done": 31150,
+      "tasks_released": 35855
+    },
+    "after": {
+      "minutes": 5846.1,
+      "tasks_done": 32137,
+      "tasks_released": 35855
+    },
+    "by_kind": {
+      "healthy": {
+        "before": {
+          "minutes": 2491.67,
+          "tasks_done": 16088,
+          "tasks_released": 17932
+        },
+        "after": {
+          "minutes": 2491.67,
+          "tasks_done": 16088,
+          "tasks_released": 17932
+        }
+      },
+      "with_conditions": {
+        "before": {
+          "minutes": 9241.3,
+          "tasks_done": 15062,
+          "tasks_released": 17923
+        },
+        "after": {
+          "minutes": 3354.43,
+          "tasks_done": 16049,
+          "tasks_released": 17923
+        }
+      }
+    },
+    "scenarios_with_more_minutes": 0,
+    "scenarios_with_fewer_minutes": 150,
+    "minutes_ok": true,
+    "tasks_ok": true,
+    "passed": true
+  },
+  "outside_changes": [],
+  "tests": {
+    "ran": true,
+    "exit_code": 0,
+    "summary": "129 passed, 52 skipped in 136.91s (0:02:16)",
+    "passed": 129,
+    "failed": 0,
+    "skipped": 52,
+    "seconds": 138.6
+  },
+  "seconds": 271.3
+}

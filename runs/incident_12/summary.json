@@ -1,0 +1,82 @@
+{
+  "incident": "incident_12",
+  "outcome": "fix accepted",
+  "steps": [
+    {
+      "step": "watcher",
+      "seconds": 4.8,
+      "skipped": false,
+      "cost_usd": null
+    },
+    {
+      "step": "analyst",
+      "seconds": 85.3,
+      "skipped": false,
+      "cost_usd": 0.01022
+    },
+    {
+      "step": "fixer_1",
+      "seconds": 69.7,
+      "skipped": false,
+      "cost_usd": 0.069096,
+      "omega_events": [
+        {
+          "kind": "agent.task.delegated",
+          "at": "2026-12-23T09:12:06.893Z",
+          "status": null,
+          "exitCode": null,
+          "durationMs": null
+        },
+        {
+          "kind": "subagent.started",
+          "at": "2026-12-23T09:12:06.893Z",
+          "status": null,
+          "exitCode": null,
+          "durationMs": null
+        },
+        {
+          "kind": "subagent.finished",
+          "at": "2026-12-23T09:13:15.324Z",
+          "status": "succeeded",
+          "exitCode": 0,
+          "durationMs": 64634
+        },
+        {
+          "kind": "agent.task.completed",
+          "at": "2026-12-23T09:13:15.327Z",
+          "status": null,
+          "exitCode": null,
+          "durationMs": null
+        },
+        {
+          "kind": "agent.commitment.updated",
+          "at": "2026-12-23T09:13:15.330Z",
+          "status": null,
+          "exitCode": null,
+          "durationMs": null
+        }
+      ]
+    },
+    {
+      "step": "checker_1",
+      "seconds": 271.4,
+      "skipped": false,
+      "cost_usd": null
+    }
+  ],
+  "cause": "code_bug",
+  "confidence": 0.5,
+  "level": "pass",
+  "needs_human": false,
+  "unexplained": null,
+  "verdict": {
+    "failed_shift_mean_excess_removed_at_least_70pct": true,
+    "failed_shift_no_seed_below_50pct": true,
+    "replay_reproduces_the_incident": true,
+    "unseen_scenarios_no_worse": true,
+    "nothing_outside_robot_code_changed": true,
+    "existing_tests_pass": true
+  },
+  "total_seconds": 432.1,
+  "model_cost_usd": 0.079316
+}

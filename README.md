@@ -176,6 +176,9 @@ python -m crew.night_status        # from another terminal; it only reads
 pytest -q --cov && ruff check . && ruff format --check .
 ```
 
+**SonarQube.** The Omega launcher (`fixer_subagent.mjs`) is excluded from coverage only, since CI
+measures Python coverage; it is still scanned and exercised by tests.
+
 The night runner stays up for the whole `--hours` window, logs a heartbeat every 15 minutes,
 pauses all model work when the provider becomes unusable and retries it hourly, and stops for
 good at 09:30 local. Rerun the identical command with the same `--date` to resume; a new `--date`
@@ -187,5 +190,5 @@ starts a clean run.
   it drove the overnight runs. The Analyst runs on a small Claude model, the Fixer on a mid-tier
   one at high effort, and the Checker uses no model at all.
 - **Claude** (chat) for planning and for talking through the design.
-- **Claude Code** (Claude's coding agent) for setting up the machine and its toolchain, and for
-  documentation and a few tweaks.
+- **Claude Code** for machine setup, and on the last night for CI fixes, README edits, and helping
+  move the Fixer under Omega's supervisor. Tirion built the project and drove every overnight run.
