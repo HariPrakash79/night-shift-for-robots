@@ -204,9 +204,7 @@ class Pipeline:
         def fix() -> dict[str, Any]:
             token = None
             if self.cfg.self_check and spec_path.is_file():  # its own "excess removed" command
-                token = self_check.write_token(
-                    work, incident, spec_path, self.cfg.ref, self.cfg.profile_path
-                )
+                token = self_check.write_token(work, incident, spec_path, self.cfg.profile_path)
             fixer.run_fix(
                 number,
                 incident,
