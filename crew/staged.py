@@ -109,12 +109,32 @@ def _cost(out: Path, name: str) -> float | None:
     return data.get("cost_usd")
 
 
+def _omega_events(out: Path, name: str) -> list[dict[str, Any]] | None:
+    """What Omega traced for a Fixer attempt's subagent, read back from the attempt's own record.
+
+    Every step of a night runs as its own process, so the summary is rebuilt here from the files
+    the steps saved; the events cannot be carried in memory the way a single ``run_one`` does.
+    """
+    if not name.startswith("fixer_"):
+        return None
+    path = out / f"fix_{name[-1]}_meta.json"
+    return _json(path).get("omega_events", []) if path.exists() else None
+
+
 def _finish(pipe: Pipeline, incident: dict[str, Any]) -> dict[str, Any]:
     out = pipe.out_dir
-    steps = [
-        {"step": name, "seconds": known["seconds"], "skipped": False, "cost_usd": _cost(out, name)}
-        for name, known in pipe.loop.state.items()
-    ]
+    steps: list[dict[str, Any]] = []
+    for name, known in pipe.loop.state.items():
+        step = {
+            "step": name,
+            "seconds": known["seconds"],
+            "skipped": False,
+            "cost_usd": _cost(out, name),
+        }
+        events = _omega_events(out, name)
+        if events is not None:
+            step["omega_events"] = events
+        steps.append(step)
     summary: dict[str, Any] = {"incident": pipe.name, "outcome": "not_flagged", "steps": steps}
     if incident["flagged"] and (out / "analysis.json").exists():
         analysis = _json(out / "analysis.json")

@@ -64,6 +64,33 @@ def test_each_step_runs_once_and_a_second_attempt_is_skipped_after_a_pass(env: E
     assert len(runner.calls) == calls  # nothing that finished ran again
 
 
+def test_the_summary_carries_each_attempts_subagent_events(env: Env) -> None:
+    """Every step of a night is its own process, so the summary is rebuilt from their own files.
+
+    These tests inject their own launcher, so Omega starts nothing and the attempt records an empty
+    list; the events it would hold are written in here, to show they reach the summary the night
+    log reads.
+    """
+    settings = run_one.Settings(
+        **{**env.settings.__dict__, "tirion_runner": fake_tirion(CODE_BUG, shorten_timeout)}
+    )
+    for step in staged.STEPS[:-1]:
+        staged.run_step(step, env.shift, settings)
+    out = env.settings.runs / "incident_99"
+    meta_path = out / "fix_1_meta.json"
+    meta = json.loads(meta_path.read_text())
+    assert meta["omega_events"] == []
+    traced = [
+        {"kind": "subagent.started", "status": None, "exitCode": None},
+        {"kind": "subagent.finished", "status": "succeeded", "exitCode": 0},
+    ]
+    meta_path.write_text(json.dumps({**meta, "omega_events": traced}))
+    staged.run_step("finish", env.shift, settings)
+    steps = json.loads((out / "summary.json").read_text())["steps"]
+    assert next(s for s in steps if s["step"] == "fixer_1")["omega_events"] == traced
+    assert all("omega_events" not in s for s in steps if not s["step"].startswith("fixer_"))
+
+
 def test_a_failed_first_attempt_leads_to_a_second_that_builds_on_it(env: Env) -> None:
     env.fix_trees["tree_fix_1"] = 11.0
     done = _all_steps(env, fake_tirion(CODE_BUG, shorten_timeout))
