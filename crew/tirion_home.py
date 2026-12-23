@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from crew.tirion_cli import run_tirion
+from simulator.safepath import cli_path
 
 # Not in the repository: that drive ignores chmod, and tirion refuses a home that others can write.
 HOME = Path.home() / ".nightshift" / "tirion_home"
@@ -145,7 +146,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     """Entry point."""
     parser = argparse.ArgumentParser(description="Set up or test the night's Tirion home.")
     parser.add_argument("action", choices=["setup", "check"])
-    parser.add_argument("--home", type=Path, default=HOME)
+    parser.add_argument("--home", type=cli_path, default=HOME)
     parser.add_argument("--force", action="store_true", help="rewrite the settings file")
     parser.add_argument("--role", choices=["analyst", "fixer", "all"], default="all")
     args = parser.parse_args(argv)

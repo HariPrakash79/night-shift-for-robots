@@ -19,6 +19,7 @@ from crew import analyst, checker, codebase, fixer, self_check, watcher
 from crew.heavy import heavy
 from crew.profile import PROFILE_PATH, Profile
 from crew.tirion_cli import RETRY_EXIT, Runner, total_cost
+from simulator.safepath import cli_path
 
 WORK_ROOT = Path.home() / "night-shift-work"
 SPEC_DIR = Path.home() / "night-shift-replay"
@@ -308,10 +309,10 @@ def _feedback(verdict: dict[str, Any]) -> dict[str, Any]:
 def main(argv: Sequence[str] | None = None) -> None:
     """Entry point."""
     parser = argparse.ArgumentParser(description="Fix one incident end to end.")
-    parser.add_argument("shift", type=Path)
-    parser.add_argument("--work-root", type=Path, default=WORK_ROOT)
-    parser.add_argument("--spec-dir", type=Path, default=SPEC_DIR)
-    parser.add_argument("--profile", type=Path, default=PROFILE_PATH)
+    parser.add_argument("shift", type=cli_path)
+    parser.add_argument("--work-root", type=cli_path, default=WORK_ROOT)
+    parser.add_argument("--spec-dir", type=cli_path, default=SPEC_DIR)
+    parser.add_argument("--profile", type=cli_path, default=PROFILE_PATH)
     parser.add_argument("--code-ref", default=codebase.CODE_REF)
     args = parser.parse_args(argv)
     settings = Settings(args.work_root, args.spec_dir, args.profile, args.code_ref)

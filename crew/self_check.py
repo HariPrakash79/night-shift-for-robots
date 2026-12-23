@@ -23,6 +23,7 @@ if str(REPO) not in sys.path:  # the wrapper runs this file by path, from the Fi
 from crew import checker, codebase  # noqa: E402
 from crew.profile import PROFILE_PATH, Profile  # noqa: E402
 from crew.watcher import LOST  # noqa: E402
+from simulator.safepath import cli_path  # noqa: E402
 
 WRAPPER = codebase.SELF_CHECK
 TOKEN_DIR = "self_check"
@@ -90,8 +91,8 @@ def measure(settings: dict, folder: Path, job: checker.Job = checker.run_job) ->
 def main(argv: Sequence[str] | None = None, job: checker.Job = checker.run_job) -> None:
     """Entry point: print one line and nothing else."""
     parser = argparse.ArgumentParser(add_help=False)
-    parser.add_argument("token", type=Path)
-    parser.add_argument("--folder", type=Path, default=Path.cwd())
+    parser.add_argument("token", type=cli_path)
+    parser.add_argument("--folder", type=cli_path, default=Path.cwd())
     args = parser.parse_args(argv)
     settings = json.loads(args.token.read_text(encoding="utf-8"))
     settings.setdefault("profile", str(PROFILE_PATH))

@@ -24,6 +24,7 @@ from crew.run_one import (
     record_outcome,
 )
 from crew.tirion_cli import ProviderDownError, total_cost
+from simulator.safepath import cli_path
 
 STEPS = ("watch", "analyse", "attempt_1", "attempt_2", "finish")
 STOP_FLAG_ENV = "NIGHT_STOP_FLAG"  # when this file exists, no new model work is started
@@ -192,11 +193,11 @@ def main(argv: Sequence[str] | None = None) -> None:
     """Entry point."""
     parser = argparse.ArgumentParser(description="Run one step of the incident loop.")
     parser.add_argument("step", choices=STEPS)
-    parser.add_argument("shift", type=Path)
-    parser.add_argument("--runs", type=Path)
-    parser.add_argument("--work-root", type=Path)
-    parser.add_argument("--spec-dir", type=Path)
-    parser.add_argument("--profile", type=Path)
+    parser.add_argument("shift", type=cli_path)
+    parser.add_argument("--runs", type=cli_path)
+    parser.add_argument("--work-root", type=cli_path)
+    parser.add_argument("--spec-dir", type=cli_path)
+    parser.add_argument("--profile", type=cli_path)
     parser.add_argument("--code-ref")
     parser.add_argument("--dry-run", action="store_true", help="fake replays and tests")
     args = parser.parse_args(argv)

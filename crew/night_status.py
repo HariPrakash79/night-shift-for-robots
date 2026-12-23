@@ -12,6 +12,7 @@ from pathlib import Path
 
 from crew import codebase
 from crew.night import spend, verify_log
+from simulator.safepath import cli_path
 
 SHOWN_EVENTS = 8
 STATUS = {
@@ -79,7 +80,7 @@ def report(run_dir: Path) -> str:
 def main(argv: Sequence[str] | None = None) -> None:
     """Entry point."""
     parser = argparse.ArgumentParser(description="Show how a night run is going.")
-    parser.add_argument("run_dir", type=Path, nargs="?")
+    parser.add_argument("run_dir", type=cli_path, nargs="?")
     args = parser.parse_args(argv)
     print(report(args.run_dir or latest(codebase.REPO / "runs")))
 

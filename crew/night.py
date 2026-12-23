@@ -35,6 +35,7 @@ from crew import checker, codebase, tirion_home
 from crew.profile import PROFILE_PATH
 from crew.staged import NOT_ATTEMPTED, STOP_FLAG_ENV, clear_provider_down
 from crew.tirion_cli import binary, short_error
+from simulator.safepath import cli_path
 
 WORKFLOW = codebase.REPO / "crew" / "omega" / "incident_workflow.mjs"
 FAKE_TIRION = codebase.REPO / "crew" / "fake_tirion.py"
@@ -725,8 +726,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         "--incidents", nargs="+", default=["data/incidents/incident_0[1-8].parquet"]
     )
     parser.add_argument("--healthy", nargs="+", default=["data/seeds/*.parquet"])
-    parser.add_argument("--profile", type=Path, default=PROFILE_PATH)
-    parser.add_argument("--spec-dir", type=Path, default=Path.home() / "night-shift-replay")
+    parser.add_argument("--profile", type=cli_path, default=PROFILE_PATH)
+    parser.add_argument("--spec-dir", type=cli_path, default=Path.home() / "night-shift-replay")
     parser.add_argument("--dry-run", action="store_true", help="fake tirion, fake replays")
     parser.add_argument(
         "--provider-wait-min",
