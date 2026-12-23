@@ -23,8 +23,11 @@ import tempfile
 import time
 from pathlib import Path
 
-# Standard library only, so it cannot import simulator.safepath: the same check, inline.
-ALLOWED_ROOTS = (Path.home().resolve(), Path(tempfile.gettempdir()).resolve())
+# Standard library only, so it cannot import simulator.safepath: the same check, inline -- and
+# the same roots, the repository included. A rehearsal's work tree lives in runs/<night>/work,
+# inside the repository, so leaving it out refused every Fixer call of a dry run.
+REPO = Path(__file__).resolve().parents[1]
+ALLOWED_ROOTS = (REPO, Path.home().resolve(), Path(tempfile.gettempdir()).resolve())
 
 
 def _option(args, flag):

@@ -1,7 +1,9 @@
 """The night's Tirion home, what tirion sees, the status report and spec-folder isolation."""
 
 import json
+import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -172,6 +174,40 @@ def test_the_fake_tirion_is_recorded_as_a_program_a_clone_can_run() -> None:
         check=True,
     ).stdout.split()
     assert recorded and recorded[0] == "100755", recorded
+
+
+def test_the_fake_tirion_accepts_a_work_tree_inside_the_repository(tmp_path: Path) -> None:
+    """A rehearsal's work tree is ``runs/<night>/work``, so the repository is an allowed root.
+
+    The stand-in copies ``simulator.safepath``'s check by hand, and for a while it copied only two
+    of the three roots: every Fixer call of a dry run exited 2 with "outside the folders this
+    stand-in may touch", while the tests, whose folders are temporary, passed.
+    """
+    root = Path(__file__).resolve().parents[1]
+    assert root in night.FAKE_TIRION.parents
+    folder = root / "runs" / f"fake_tirion_roots_{tmp_path.name}" / "attempt_1"
+    (folder / "robot_code").mkdir(parents=True)
+    (folder / "robot_code" / "drive.py").write_text("COMMAND_TIMEOUT_S = 10\n")
+    (folder / "incident.md").write_text("brief\n")
+    try:
+        done = subprocess.run(
+            [
+                sys.executable,
+                str(night.FAKE_TIRION),
+                "--prompt",
+                "@incident.md",
+                "--cd",
+                str(folder),
+            ],
+            cwd=folder,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert done.returncode == 0, done.stderr
+        assert "COMMAND_TIMEOUT_S = 1\n" in (folder / "robot_code" / "drive.py").read_text()
+    finally:
+        shutil.rmtree(folder.parent, ignore_errors=True)
 
 
 def test_the_analyst_side_sources_do_not_mention_the_spec_folder() -> None:
