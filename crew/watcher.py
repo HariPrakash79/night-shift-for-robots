@@ -14,6 +14,7 @@ import numpy as np
 
 from crew.features import METRICS, features, load
 from crew.profile import PROFILE_PATH, SIGNS, Profile, compare, scores
+from simulator.safepath import cli_path
 
 NAMES = list(METRICS)
 LOST = NAMES.index("minutes_lost")
@@ -121,9 +122,9 @@ def watch(shift: Path, profile: Profile, out: Path) -> dict[str, Any]:
 def main(argv: Sequence[str] | None = None) -> None:
     """Entry point."""
     parser = argparse.ArgumentParser(description="Report what is unusual in one shift.")
-    parser.add_argument("shift", type=Path)
-    parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--profile", type=Path, default=PROFILE_PATH)
+    parser.add_argument("shift", type=cli_path)
+    parser.add_argument("--out", type=cli_path, required=True)
+    parser.add_argument("--profile", type=cli_path, default=PROFILE_PATH)
     args = parser.parse_args(argv)
     if not args.profile.is_file():
         parser.error(f"no profile at {args.profile}; run: python -m crew.profile data/baseline/")
