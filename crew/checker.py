@@ -32,6 +32,7 @@ from crew import codebase
 from crew.profile import Profile
 from crew.replay_job import FIRST_UNSEEN_SEED
 from crew.watcher import LOST
+from simulator.safepath import cli_path
 
 CHECKER_VERSION = 1
 EXTRA_SHIFT_SEEDS = (4001, 4002, 4003, 4004)  # replayed besides the incident's own seed
@@ -373,7 +374,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     """``python -m crew.checker freeze [PATH]`` records the frozen settings."""
     parser = argparse.ArgumentParser(description="Freeze or verify the Checker's settings.")
     parser.add_argument("action", choices=["freeze", "verify"])
-    parser.add_argument("path", type=Path, nargs="?", default=FROZEN_PATH)
+    parser.add_argument("path", type=cli_path, nargs="?", default=FROZEN_PATH)
     args = parser.parse_args(argv)
     record = freeze(args.path) if args.action == "freeze" else verify_frozen(args.path)
     print(
