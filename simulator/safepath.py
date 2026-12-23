@@ -18,7 +18,7 @@ ALLOWED_ROOTS = (REPO, Path.home(), Path(tempfile.gettempdir()).resolve())
 
 def inside_allowed_roots(path: Path, roots: tuple[Path, ...] = ALLOWED_ROOTS) -> bool:
     """True if ``path`` is one of ``roots`` or sits under one of them."""
-    return any(path == root or root in path.parents for root in roots)
+    return any(path.is_relative_to(root) for root in roots)
 
 
 def cli_path(value: str, roots: tuple[Path, ...] = ALLOWED_ROOTS) -> Path:
