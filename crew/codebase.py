@@ -20,6 +20,21 @@ BRIEF = "incident.md"
 SELF_CHECK = "check_fix"  # the one command the Fixer may run in its folder
 
 
+def ref_exists(ref: str = CODE_REF, repo: Path = REPO) -> bool:
+    """True if ``ref`` resolves in ``repo``.
+
+    The release on the fleet is kept local, so a fresh clone (a CI checkout, say) has only the
+    branch it asked for. Archiving a ref it does not carry fails, which is worth knowing before
+    trying rather than after.
+    """
+    done = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
+        capture_output=True,
+        check=False,
+    )
+    return done.returncode == 0
+
+
 def archive(ref: str, paths: list[str], dest: Path, repo: Path = REPO) -> None:
     """Extract ``paths`` as they are at ``ref`` into ``dest`` (created, no Git metadata)."""
     data = subprocess.run(

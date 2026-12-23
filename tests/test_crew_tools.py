@@ -108,6 +108,15 @@ def test_the_deployed_copy_has_no_git_history_and_changes_are_detected(tmp_path:
     assert "+++ b/robot_code/extra.py" in codebase.diff(reference, copy)
 
 
+def test_a_ref_this_clone_does_not_carry_is_reported_as_missing(tmp_path: Path) -> None:
+    """A CI checkout has only the branch it asked for, never the unpublished release."""
+    assert codebase.ref_exists("HEAD")
+    assert not codebase.ref_exists("no-such-release")
+    bare = tmp_path / "elsewhere"
+    bare.mkdir()
+    assert not codebase.ref_exists("HEAD", bare)  # not a repository at all
+
+
 @pytest.mark.needs_git
 def test_the_full_tree_has_the_deployed_code_and_the_current_crew_tools_but_no_history(
     tmp_path: Path,

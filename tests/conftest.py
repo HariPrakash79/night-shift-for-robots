@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 
+from crew import codebase
 from robot_code.controller import make_controller
 from simulator.config import SimConfig
 from simulator.engine import SimResult, simulate
@@ -11,11 +12,24 @@ HOUR = 3600
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def _no_deployed_code() -> str | None:
+    """Why the deployed release cannot be copied here, or None when it can."""
+    if not (ROOT / ".git").exists():
+        return "needs the Git repository, which code copies do not carry"
+    if not codebase.ref_exists():
+        return (
+            f"needs the deployed release {codebase.CODE_REF!r}, which this clone does not carry: "
+            "it is kept local, so a CI checkout only has the branch it asked for"
+        )
+    return None
+
+
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
-    """Code copies carry no .git folder, so tests that read Git history cannot run there."""
-    if (ROOT / ".git").exists():
+    """Skip the tests that copy the deployed release where it cannot be reached."""
+    reason = _no_deployed_code()
+    if reason is None:
         return
-    skip = pytest.mark.skip(reason="needs the Git repository, which code copies do not carry")
+    skip = pytest.mark.skip(reason=reason)
     for item in items:
         if "needs_git" in item.keywords:
             item.add_marker(skip)
