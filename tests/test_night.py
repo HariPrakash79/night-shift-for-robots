@@ -82,13 +82,31 @@ class FakeLauncher:
             meta = {"meta": {"usage": {"cost_usd": self.cost}}}
             (out / "analysis.json").write_text(json.dumps(meta))
             summary = {"outcome": "fix accepted", "cause": "code_bug", "model_cost_usd": self.cost}
-            (out / "summary.json").write_text(json.dumps({**summary, "total_seconds": 90.0}))
+            (out / "summary.json").write_text(
+                json.dumps({**summary, "total_seconds": 90.0, "steps": FIXER_STEPS})
+            )
 
         if self.crashes.get(name, 0) > 0:
             self.crashes[name] -= 1
             return FakeJob(1, code=1, done=lambda: self.active.discard(name))
         return FakeJob(2, done=finish)
 
+
+# What a real run's summary records for a Fixer attempt: the events Omega traced for the subagent
+# it launched, kept by crew.run_one alongside that step's seconds and cost.
+FIXER_STEPS = [
+    {"step": "analyst", "seconds": 99.6, "skipped": False, "cost_usd": 0.0118},
+    {
+        "step": "fixer_1",
+        "seconds": 76.0,
+        "skipped": False,
+        "cost_usd": 0.1041,
+        "omega_events": [
+            {"kind": "subagent.started", "status": None, "exitCode": None},
+            {"kind": "subagent.finished", "status": "succeeded", "exitCode": 0},
+        ],
+    },
+]
 
 PLAN_GONE_MESSAGE = (
     "provider unusable after 1 attempt(s), exit code 1: error: This Claude plan is unavailable."
@@ -166,6 +184,28 @@ def test_flagged_shifts_run_two_at_a_time_worst_first(tmp_path: Path) -> None:
     ]
     assert events[0] == "night_started" and events[-1] == "night_finished"
     assert verify_log(cfg.out / "log.jsonl")[0]
+
+
+def test_the_night_log_names_every_subagent_the_fixer_ran(tmp_path: Path) -> None:
+    """The Fixer's Tirion call is an Omega subagent, and the log says how each one ended.
+
+    The events live in the attempt's own ``fix_<n>_meta.json`` as well, but the night log is the
+    file that has to show what the runner did without anyone opening an incident folder.
+    """
+    cfg = _config(tmp_path)
+    results = _night(cfg, FakeLauncher(cfg, {"a": 10.0}), _arrivals("a"))
+    assert results["a"]["status"] == "fix accepted"
+    finished = [
+        json.loads(line)
+        for line in (cfg.out / "log.jsonl").read_text().splitlines()
+        if json.loads(line)["event"] == "workflow_finished"
+    ]
+    assert [(e["kind"], e["status"], e["step"]) for e in finished[0]["subagent_events"]] == [
+        ("subagent.started", None, "fixer_1"),
+        ("subagent.finished", "succeeded", "fixer_1"),
+    ]
+    assert verify_log(cfg.out / "log.jsonl")[0]  # the added field is inside the hash chain
+    assert night.subagent_events({"outcome": "clean"}) == []  # a night with no attempt at all
 
 
 def test_the_budget_cap_stops_new_work_and_marks_the_rest(tmp_path: Path) -> None:

@@ -292,6 +292,21 @@ def available_mb() -> int | None:
     return None
 
 
+def subagent_events(summary: dict[str, Any]) -> list[dict[str, Any]]:
+    """What Omega reported about each subagent it ran for this incident, step by step.
+
+    A Fixer attempt is launched as an Omega subagent, and the attempt's own record keeps the
+    events Omega traced (``subagent.started``, the terminal event, and the status and exit code it
+    carries). Repeating them here puts them in the night's own log, which is the file that has to
+    show what the runner did without anyone opening an incident folder.
+    """
+    return [
+        {"step": step["step"], **event}
+        for step in summary.get("steps", [])
+        for event in step.get("omega_events") or []
+    ]
+
+
 def _mark_not_attempted(cfg: NightConfig, name: str, reason: str, detail: str = "") -> None:
     out = cfg.runs / name
     out.mkdir(parents=True, exist_ok=True)
@@ -491,7 +506,12 @@ class Night:
                 seconds=summary["total_seconds"],
                 error_reason=summary.get("reason_detail") or None,
             )
-            self.log.event("workflow_finished", incident=name, outcome=summary["outcome"])
+            self.log.event(
+                "workflow_finished",
+                incident=name,
+                outcome=summary["outcome"],
+                subagent_events=subagent_events(summary),
+            )
             return
         reason = short_error(job.error())
         # A step that already wrote down why it stopped has nothing to gain from a restart.

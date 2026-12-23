@@ -83,9 +83,15 @@ class Loop:
         seconds = round(time.perf_counter() - started, 1)
         self.state[name] = {"key": key, "seconds": seconds}
         _save(self.state_path, self.state)
-        self.steps.append(
-            {"step": name, "seconds": seconds, "skipped": False, "cost_usd": result.get("cost_usd")}
-        )
+        record = {
+            "step": name,
+            "seconds": seconds,
+            "skipped": False,
+            "cost_usd": result.get("cost_usd"),
+        }
+        if result.get("omega_events") is not None:  # what Omega reported about its subagent
+            record["omega_events"] = result["omega_events"]
+        self.steps.append(record)
         return result["data"]
 
 
@@ -219,7 +225,11 @@ class Pipeline:
                 runner=self.cfg.tirion_runner,
             )
             meta = _json(out_dir / f"fix_{number}_meta.json")
-            return {"data": meta, "cost_usd": meta["usage"]["cost_usd"]}
+            return {
+                "data": meta,
+                "cost_usd": meta["usage"]["cost_usd"],
+                "omega_events": meta.get("omega_events", []),
+            }
 
         meta = self.loop.step(f"fixer_{number}", fix_key, out_dir / f"fix_{number}_meta.json", fix)
         verdict_path = out_dir / f"verdict_{number}.json"
